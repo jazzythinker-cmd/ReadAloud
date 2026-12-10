@@ -15,8 +15,6 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.Locale
 
@@ -172,17 +170,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun extractPdfText(uri: Uri): String {
         val inputStream: InputStream = contentResolver.openInputStream(uri)!!
-        val tempFile = File(cacheDir, "temp.pdf")
-        val outputStream = FileOutputStream(tempFile)
-        inputStream.copyTo(outputStream)
-        inputStream.close()
-        outputStream.close()
-
-        val document = org.apache.pdfbox.pdmodel.PDDocument.load(tempFile)
+        val document = org.apache.pdfbox.pdmodel.PDDocument.load(inputStream)
         val stripper = org.apache.pdfbox.text.PDFTextStripper()
         val text = stripper.getText(document)
         document.close()
-        tempFile.delete()
+        inputStream.close()
         return text
     }
 
