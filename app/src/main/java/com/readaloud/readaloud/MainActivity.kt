@@ -19,6 +19,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.Locale
+import android.os.Bundle
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
@@ -60,7 +61,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         seekSpeed.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
                 if (isPlaying && !isPaused) {
-                    tts.speechRate = progress / 50f
+                    tts.setSpeechRate(progress / 50f)
                 }
             }
             override fun onStartTrackingTouch(seekBar: SeekBar) {}
@@ -69,7 +70,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         seekPitch.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
                 if (isPlaying && !isPaused) {
-                    tts.pitch = progress / 50f
+                    tts.setPitch(progress / 50f)
                 }
             }
             override fun onStartTrackingTouch(seekBar: SeekBar) {}
@@ -178,7 +179,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         inputStream.close()
         outputStream.close()
 
-        val document = org.apache.pdfbox.pdmodel.PDDocument.load(tempFile)
+        val document = org.apache.pdfbox.pdmodel.PDDocument.load(tempFile.absolutePath)
         val stripper = org.apache.pdfbox.text.PDFTextStripper()
         val text = stripper.getText(document)
         document.close()

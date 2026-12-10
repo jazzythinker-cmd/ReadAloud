@@ -12,7 +12,9 @@ import android.os.IBinder
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.IconCompat
 import java.util.Locale
+import android.os.Bundle
 
 class TTSForegroundService : Service(), TextToSpeech.OnInitListener {
 
@@ -56,13 +58,13 @@ class TTSForegroundService : Service(), TextToSpeech.OnInitListener {
                     currentText = text
                     speakText()
                 } else if (currentText.isNotBlank() && isPaused) {
-                    tts.resume()
+                    tts.speak(currentText, TextToSpeech.QUEUE_FLUSH, null, "tts_service_utterance")
                     isPaused = false
                     updateNotification(false)
                 }
             }
             ACTION_PAUSE -> {
-                tts.pause()
+                tts.stop()
                 isPaused = true
                 updateNotification(true)
             }
@@ -103,17 +105,17 @@ class TTSForegroundService : Service(), TextToSpeech.OnInitListener {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("ReadAloud")
             .setContentText(if (paused) "Paused - Tap to resume" else "Playing - Tap to pause")
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.mipmap.ic_launcher)
             .addAction(
                 NotificationCompat.Action.Builder(
-                    androidx.core.graphics.drawable.IconCompat.createWithResource(this, R.drawable.ic_launcher_foreground),
+                    IconCompat.createWithResource(this, R.mipmap.ic_launcher),
                     if (paused) "Resume" else "Pause",
                     playPausePendingIntent
                 ).build()
             )
             .addAction(
                 NotificationCompat.Action.Builder(
-                    androidx.core.graphics.drawable.IconCompat.createWithResource(this, R.drawable.ic_launcher_foreground),
+                    IconCompat.createWithResource(this, R.mipmap.ic_launcher),
                     "Stop",
                     stopPendingIntent
                 ).build()
