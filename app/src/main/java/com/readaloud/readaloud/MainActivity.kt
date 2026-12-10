@@ -128,7 +128,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (uri != null) {
             processUri(uri)
         } else if (text != null && text.isNotBlank()) {
-            setContent(text, subject ?: "Shared Text")
+            // Check if text is a URL and fetch content
+            if (text.startsWith("http://") || text.startsWith("https://")) {
+                val uri = Uri.parse(text)
+                processUri(uri)
+            } else {
+                setContent(text, subject ?: "Shared Text")
+            }
         }
     }
 
