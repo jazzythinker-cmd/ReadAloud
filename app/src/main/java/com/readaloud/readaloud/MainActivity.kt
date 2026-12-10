@@ -170,12 +170,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun extractPdfText(uri: Uri): String {
         val inputStream: InputStream = contentResolver.openInputStream(uri)!!
-        val bytes = inputStream.readBytes()
-        inputStream.close()
-        val document = org.apache.pdfbox.pdmodel.PDDocument.load(bytes)
+        val document = org.apache.pdfbox.Loader.loadPDF(inputStream.readBytes())
         val stripper = org.apache.pdfbox.text.PDFTextStripper()
         val text = stripper.getText(document)
         document.close()
+        inputStream.close()
         return text
     }
 
