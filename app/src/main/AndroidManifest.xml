@@ -6,6 +6,16 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Android 11+ package visibility: needed to bind to TTS engines and the voice installer -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <package android:name="com.google.android.tts" />
+    </queries>
 
     <application
         android:allowBackup="true"
@@ -53,8 +63,23 @@
             </intent-filter>
         </activity>
 
+        <!-- Floating bubble + text-selection "Read Aloud" -->
+        <activity
+            android:name=".ClipboardReadActivity"
+            android:exported="true"
+            android:label="Read Aloud"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ReadAloud.Transparent">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <service
-            android:name=".TTSForegroundService"
+            android:name=".ReaderService"
             android:foregroundServiceType="mediaPlayback"
             android:exported="false" />
     </application>

@@ -1,0 +1,74 @@
+package com.readaloud.readaloud
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ArticleLoaderTest {
+
+    private val para = "The monsoon reached Kerala three days early this year, bringing heavy rain to coastal districts. "
+
+    @Test fun findsUrlInsideSharedText() {
+        // Typical share from news apps: title, then link. The old code only handled text *starting* with http.
+        val shared = "Monsoon arrives early in Kerala\nhttps://example.com/news/monsoon-kerala?id=12."
+        assertEquals("https://example.com/news/monsoon-kerala?id=12", ArticleLoader.findUrl(shared))
+        assertTrue(ArticleLoader.isLinkShare(shared))
+    }
+
+    @Test fun longTextWithALinkIsReadAsText() {
+        val shared = para.repeat(5) + " Source: https://example.com/a"
+        assertFalse(ArticleLoader.isLinkShare(shared))
+        assertNull(ArticleLoader.findUrl("no link here"))
+    }
+
+    @Test fun extractsArticleNotMenus() {
+        val html = """
+            <html><head><title>Monsoon arrives | Daily News</title></head><body>
+              <nav><ul><li>Home</li><li>Sports</li><li>Business</li></ul></nav>
+              <div class="sidebar"><p>Trending: cricket</p></div>
+              <article>
+                <h1>Monsoon arrives</h1>
+                <p>${para.repeat(3)}</p>
+                <p>Advertisement</p>
+                <p>${para.repeat(3)}</p>
+              </article>
+              <footer><p>Copyright 2026 Daily News. All rights reserved.</p></footer>
+            </body></html>
+        """.trimIndent()
+        val a = ArticleLoader.extract(html)
+        assertEquals("Monsoon arrives", a.title)
+        assertTrue(a.text.contains("monsoon reached Kerala"))
+        assertFalse(a.text.contains("Sports"))
+        assertFalse(a.text.contains("Copyright"))
+        assertFalse(a.text.contains("Advertisement"))
+    }
+
+    @Test fun fallsBackToDensestParagraphBlock() {
+        val html = "<html><body><div id=menu><a>Login</a></div><div class=x>" +
+            "<p>${para.repeat(3)}</p><p>${para.repeat(3)}</p></div><div><p>Short.</p></div></body></html>"
+        assertTrue(ArticleLoader.extract(html).text.startsWith("The monsoon"))
+    }
+
+    @Test fun usesJsonLdArticleBodyForScriptRenderedPages() {
+        val html = """<html><head><title>T</title><script type="application/ld+json">
+            {"@type":"NewsArticle","articleBody":"First line.\nSecond \"quoted\" line — with a dash."}
+            </script></head><body><div id="root"></div></body></html>"""
+        val text = ArticleLoader.extract(html).text
+        assertTrue(text, text.contains("Second \"quoted\" line — with a dash."))
+    }
+
+    @Test fun chunksStayUnderTtsLimitAndKeepAllText() {
+        val long = (para.repeat(80) + "\n\n" + "word ".repeat(900)).trim()
+        val chunks = ArticleLoader.chunk(long, 600)
+        assertTrue(chunks.size > 10)
+        assertTrue(chunks.all { it.length <= 600 })
+        val norm = { s: String -> s.replace(Regex("\\s+"), "") }
+        assertEquals(norm(long), norm(chunks.joinToString(" ")))
+    }
+
+    @Test fun tidyRemovesUrlsAndSymbols() {
+        assertEquals("Read this, now and then", ArticleLoader.tidyForSpeech("Read **this** — now & then https://x.y/z"))
+    }
+}

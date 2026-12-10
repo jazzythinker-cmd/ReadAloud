@@ -2,9 +2,9 @@ name: Android CI
 
 on:
   push:
-    branches: [master, main]
+    branches: [master, main, v2-reader]
   pull_request:
-    branches: [master, main]
+    branches: [master, main, v2-reader]
 
 jobs:
   build:
