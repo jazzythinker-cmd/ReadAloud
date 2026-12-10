@@ -19,7 +19,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.Locale
-import android.os.Bundle
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
@@ -179,7 +178,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         inputStream.close()
         outputStream.close()
 
-        val document = org.apache.pdfbox.pdmodel.PDDocument.load(tempFile.absolutePath)
+        val document = org.apache.pdfbox.pdmodel.PDDocument.load(tempFile)
         val stripper = org.apache.pdfbox.text.PDFTextStripper()
         val text = stripper.getText(document)
         document.close()
@@ -234,14 +233,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun pauseSpeaking() {
-        tts.pause()
+        tts.stop()
         isPaused = true
         btnPlayPause.text = "Resume"
         updateStatus("Paused")
     }
 
     private fun resumeSpeaking() {
-        tts.resume()
+        val params = Bundle().apply {
+            putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "readaloud_utterance")
+        }
+        tts.speak(currentText, TextToSpeech.QUEUE_FLUSH, params, "readaloud_utterance")
         isPaused = false
         btnPlayPause.text = "Pause"
         updateStatus("Playing...")
