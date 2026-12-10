@@ -40,7 +40,7 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.6.1'
 
     // PDF text extraction
-    implementation 'org.apache.pdfbox:pdfbox-android:3.0.2'
+    implementation 'org.apache.pdfbox:pdfbox:3.0.2'
 
     // Web content extraction
     implementation 'org.jsoup:jsoup:1.17.2'
