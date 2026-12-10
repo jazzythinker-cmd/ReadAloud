@@ -25,9 +25,9 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          api-level: 34
           cmdline-tools-version: latest
           accept-android-sdk-licenses: true
+          packages: 'platforms;android-34 build-tools;34.0.0'
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -61,8 +61,9 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          api-level: 34
+          cmdline-tools-version: latest
           accept-android-sdk-licenses: true
+          packages: 'platforms;android-34 build-tools;34.0.0'
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
