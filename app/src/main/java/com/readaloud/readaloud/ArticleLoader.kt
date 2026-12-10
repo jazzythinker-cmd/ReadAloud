@@ -75,7 +75,7 @@ object ArticleLoader {
         if (bestKnown != null && pTextLength(bestKnown) >= 400) return bestKnown
         // Fallback: the element whose direct <p> children hold the most text.
         return doc.select("p").mapNotNull { it.parent() }.distinct()
-            .maxByOrNull { el -> el.children().filter { it.tagName() == "p" }.sumOf { it.text().length } }
+            .maxByOrNull { el -> el.select("> p").sumOf { it.text().length } }
             ?: doc.body()
     }
 
