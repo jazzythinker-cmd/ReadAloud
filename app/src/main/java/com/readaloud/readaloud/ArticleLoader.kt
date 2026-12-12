@@ -33,7 +33,7 @@ object ArticleLoader {
         val doc = Jsoup.connect(url)
             .userAgent(USER_AGENT)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            .header("Accept-Language", "en-IN,en;q=0.9,hi;q=0.8")
+            .header("Accept-Language", "en-IN,en;q=0.9,hi;q=0.8,bn;q=0.8")
             .referrer("https://www.google.com/")
             .followRedirects(true)
             .maxBodySize(0)
@@ -145,31 +145,68 @@ object ArticleLoader {
         .replace(Regex("\\n{3,}"), "\n\n")
         .trim()
 
+    /** One piece of speech: [lang] is "en", "hi" or "bn"; [paraStart] marks a new paragraph. */
+    data class Chunk(val text: String, val lang: String, val paraStart: Boolean)
+
+    /** Script-based language guess: Bengali and Devanagari letters vs Latin letters. */
+    fun detectLang(s: String): String {
+        var bn = 0; var hi = 0; var latin = 0
+        for (c in s) when (c) {
+            in '\u0980'..'\u09FF' -> bn++
+            in '\u0900'..'\u097F' -> hi++
+            in 'a'..'z', in 'A'..'Z' -> latin++
+        }
+        return when {
+            bn + hi == 0 || bn + hi < latin / 2 -> "en"
+            bn >= hi -> "bn"
+            else -> "hi"
+        }
+    }
+
+    private val DANDA_SPLIT = Regex("(?<=[\u0964\u0965])\\s*")
+
+    private fun sentences(p: String): List<String> {
+        val out = mutableListOf<String>()
+        val bi = BreakIterator.getSentenceInstance(Locale("en", "IN"))
+        bi.setText(p)
+        var start = bi.first()
+        var end = bi.next()
+        while (end != BreakIterator.DONE) {
+            // JDK doesn't treat the Hindi/Bengali danda (।) as a sentence end, so split on it too.
+            p.substring(start, end).split(DANDA_SPLIT).filter { it.isNotBlank() }.forEach { out += "$it " }
+            start = end
+            end = bi.next()
+        }
+        return out
+    }
+
     /**
-     * Split into sentence-aligned chunks no longer than [maxLen].
+     * Split into sentence-aligned chunks no longer than [maxLen], never mixing languages in one chunk,
+     * so each chunk can be spoken by the right voice.
      * Android TTS rejects input over getMaxSpeechInputLength() (~4000 chars), which is why
      * long articles used to never play. Small chunks also let pause/resume continue mid-article.
      */
-    fun chunk(text: String, maxLen: Int = 600): List<String> {
-        val out = mutableListOf<String>()
+    fun chunk(text: String, maxLen: Int = 600): List<Chunk> {
+        val out = mutableListOf<Chunk>()
         for (para in text.split(Regex("\\n\\s*\\n"))) {
             val p = para.replace(Regex("\\s+"), " ").trim()
             if (p.isEmpty()) continue
-            val it = BreakIterator.getSentenceInstance(Locale("en", "IN"))
-            it.setText(p)
+            var first = true
             val cur = StringBuilder()
-            var start = it.first()
-            var end = it.next()
-            while (end != BreakIterator.DONE) {
-                val sentence = p.substring(start, end)
-                if (cur.length + sentence.length > maxLen && cur.isNotEmpty()) {
-                    out += cur.toString().trim(); cur.clear()
-                }
-                if (sentence.length > maxLen) out += hardSplit(sentence, maxLen) else cur.append(sentence)
-                start = end
-                end = it.next()
+            var curLang = ""
+            fun flush() {
+                if (cur.isNotBlank()) { out += Chunk(cur.toString().trim(), curLang, first); first = false }
+                cur.clear()
             }
-            if (cur.isNotBlank()) out += cur.toString().trim()
+            for (sentence in sentences(p)) {
+                val lang = detectLang(sentence).let { if (it == "en" && sentence.none { c -> c.isLetter() }) curLang.ifEmpty { it } else it }
+                if (cur.isNotEmpty() && (lang != curLang || cur.length + sentence.length > maxLen)) flush()
+                curLang = lang
+                if (sentence.length > maxLen) {
+                    hardSplit(sentence, maxLen).forEach { cur.append(it); flush() }
+                } else cur.append(sentence)
+            }
+            flush()
         }
         return out
     }

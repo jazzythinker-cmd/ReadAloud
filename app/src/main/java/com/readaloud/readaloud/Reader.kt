@@ -44,8 +44,10 @@ object Reader {
     var title = ""; private set
     var text = ""; private set
     var status = "Starting voice engine…"; private set
-    private var chunks: List<String> = emptyList()
-    private var index = 0
+    var chunks: List<ArticleLoader.Chunk> = emptyList(); private set
+    var index = 0; private set
+    private var currentLang = ""
+    private val warned = mutableSetOf<String>()
 
     var rate = 0.95f
         set(v) { field = v; tts?.setSpeechRate(v); prefs().edit().putFloat("rate", v).apply() }
@@ -82,38 +84,52 @@ object Reader {
 
     // ---------- Voices ----------
 
-    /** Indian English and Hindi voices that are installed, most natural first. */
-    fun indianVoices(): List<Voice> {
+    val LANGUAGES = linkedMapOf("en" to "English", "hi" to "हिन्दी Hindi", "bn" to "বাংলা Bengali")
+
+    /** Installed voices for one language ("en", "hi", "bn"), Indian accents first, most natural first. */
+    fun voicesFor(lang: String): List<Voice> {
         val all = try { tts?.voices.orEmpty() } catch (e: Exception) { emptySet() }
         return all.filter {
-            (it.locale.country == "IN" && (it.locale.language == "en" || it.locale.language == "hi")) &&
-                !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+            it.locale.language == lang && !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) &&
+                (lang != "en" || it.locale.country == "IN")
         }.sortedWith(
-            compareByDescending<Voice> { it.locale.language == "en" }
+            compareByDescending<Voice> { it.locale.country == "IN" }
                 .thenByDescending { it.quality }
                 .thenByDescending { it.isNetworkConnectionRequired } // Google's network voices sound the most human
                 .thenBy { it.name }
         )
     }
 
-    fun currentVoiceName(): String? = try { tts?.voice?.name } catch (e: Exception) { null }
+    fun savedVoiceName(lang: String): String? = prefs().getString("voice_$lang", null)
 
-    fun selectVoice(name: String) {
-        prefs().edit().putString("voice", name).apply()
-        applyVoice()
+    private fun voiceFor(lang: String): Voice? {
+        val voices = voicesFor(lang)
+        return voices.firstOrNull { it.name == savedVoiceName(lang) } ?: voices.firstOrNull()
+    }
+
+    fun selectVoice(lang: String, name: String) {
+        prefs().edit().putString("voice_$lang", name).apply()
+        currentLang = "" // re-apply on the next chunk
     }
 
     private fun applyVoice() {
+        currentLang = ""
+        setStatus(if (voiceFor("en") != null) "Ready" else "Indian English voice not installed. Open Settings → Download voices.")
+        tts?.setSpeechRate(rate)
+        tts?.setPitch(pitch)
+    }
+
+    /** Switch voice when the language changes between chunks. */
+    private fun useLanguage(lang: String) {
+        if (lang == currentLang) return
         val t = tts ?: return
-        val voices = indianVoices()
-        val saved = prefs().getString("voice", null)
-        val pick = voices.firstOrNull { it.name == saved } ?: voices.firstOrNull()
-        if (pick != null) {
-            t.voice = pick
-            setStatus("Ready")
-        } else {
-            t.language = Locale("en", "IN")
-            setStatus("No Indian voice installed. Tap 'Get Indian voices' to download one.")
+        currentLang = lang
+        val v = voiceFor(lang)
+        if (v != null) t.voice = v
+        else {
+            val r = t.setLanguage(Locale(lang, "IN"))
+            if ((r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) && warned.add(lang))
+                toast("${LANGUAGES[lang]} voice not installed. Open Settings → Download voices.")
         }
         t.setSpeechRate(rate)
         t.setPitch(pitch)
@@ -234,7 +250,8 @@ object Reader {
         val t = tts ?: return
         if (index >= chunks.size) return finish()
         val id = "chunk_$index"
-        t.speak(chunks[index], TextToSpeech.QUEUE_FLUSH, Bundle(), id)
+        useLanguage(chunks[index].lang)
+        t.speak(chunks[index].text, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
         setStatus("Reading ${index + 1}/${chunks.size}: $title")
     }
 
@@ -272,6 +289,16 @@ object Reader {
         if (chunks.isEmpty()) return
         index = (index + delta).coerceIn(0, chunks.size - 1)
         if (state == State.SPEAKING) speakCurrent() else notifyChanged()
+    }
+
+    /** Jump to a chunk (e.g. tapped in the reader) and start speaking from there. */
+    fun seekTo(i: Int) {
+        if (i !in chunks.indices) return
+        index = i
+        state = State.SPEAKING
+        ReaderService.ensureRunning(app)
+        speakCurrent()
+        notifyChanged()
     }
 
     fun stop() {

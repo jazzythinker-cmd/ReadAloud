@@ -104,7 +104,7 @@ class ReaderService : Service() {
     )
 
     private fun buildNotification() = NotificationCompat.Builder(this, CHANNEL_ID)
-        .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
+        .setSmallIcon(R.drawable.ic_notification)
         .setContentTitle(Reader.title.ifBlank { "ReadAloud" })
         .setContentText(Reader.status)
         .setContentIntent(
@@ -149,9 +149,7 @@ class ReaderService : Service() {
             y = resources.displayMetrics.heightPixels / 3
         }
         val view = ImageView(this).apply {
-            setImageResource(R.mipmap.ic_launcher_round)
-            val pad = size / 8
-            setPadding(pad, pad, pad, pad)
+            setImageResource(R.drawable.ic_launcher_foreground)
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL }
             elevation = 8f
             contentDescription = "ReadAloud bubble"
@@ -217,8 +215,8 @@ class ReaderService : Service() {
         val color = when (Reader.state) {
             Reader.State.SPEAKING -> 0xFFFF7A00.toInt() // saffron while reading
             Reader.State.PAUSED -> 0xFF9E9E9E.toInt()
-            Reader.State.LOADING -> 0xFF2196F3.toInt()
-            Reader.State.IDLE -> 0xFF018786.toInt()
+            Reader.State.LOADING -> 0xFF3A4A9F.toInt()
+            Reader.State.IDLE -> 0xFF1F2B5B.toInt() // brand ink
         }
         (b.background as? GradientDrawable)?.setColor(color)
     }

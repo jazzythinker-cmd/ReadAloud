@@ -12,8 +12,11 @@ Reads aloud content from web pages, PDFs, or text shared to the app.
 - **Floating bubble**: Copy any text or link in any app, tap the bubble to hear it. Tap again to pause,
   long-press to stop, drag to move.
 - **Text selection**: Select text in any app and choose **Read Aloud** from the menu.
-- **Indian voice**: Prefers Google's natural Indian English (en-IN) voices, with a voice picker (Indian English
-  and Hindi). Tap **Get Indian voices** to download them if none are installed.
+- **English, Hindi and Bengali**: Each sentence's script is detected and read with a matching voice
+  (Indian English, हिन्दी, বাংলা), so mixed-language text switches voices mid-article. Pick a voice per
+  language in Settings; Google's "natural, online" voices sound the most human.
+- **In-app input**: Paste a link or any text into the box, use **Paste & read**, or **Open PDF**.
+- **Reading view**: The sentence being read is highlighted; tap any sentence to jump there.
 - **PDFs**: Extracts text using pdfbox-android
 - **Background playback**: Notification with Pause/Resume/Stop keeps reading when the app is minimised
 

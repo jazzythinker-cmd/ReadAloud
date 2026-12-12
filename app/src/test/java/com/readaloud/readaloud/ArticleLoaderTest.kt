@@ -61,7 +61,7 @@ class ArticleLoaderTest {
 
     @Test fun chunksStayUnderTtsLimitAndKeepAllText() {
         val long = (para.repeat(80) + "\n\n" + "word ".repeat(900)).trim()
-        val chunks = ArticleLoader.chunk(long, 600)
+        val chunks = ArticleLoader.chunk(long, 600).map { it.text }
         assertTrue(chunks.size > 10)
         assertTrue(chunks.all { it.length <= 600 })
         val norm = { s: String -> s.replace(Regex("\\s+"), "") }
@@ -70,5 +70,20 @@ class ArticleLoaderTest {
 
     @Test fun tidyRemovesUrlsAndSymbols() {
         assertEquals("Read this, now and then", ArticleLoader.tidyForSpeech("Read **this** — now & then https://x.y/z"))
+    }
+
+    @Test fun detectsScripts() {
+        assertEquals("en", ArticleLoader.detectLang("The weather is pleasant today."))
+        assertEquals("hi", ArticleLoader.detectLang("आज मौसम बहुत सुहावना है।"))
+        assertEquals("bn", ArticleLoader.detectLang("আজ আবহাওয়া খুব মনোরম।"))
+        assertEquals("bn", ArticleLoader.detectLang("আমি office যাচ্ছি।"))
+    }
+
+    @Test fun mixedTextIsSplitByLanguage() {
+        val text = "Good morning. আজ আবহাওয়া খুব মনোরম। আমরা বাইরে যাব। आज मौसम अच्छा है। Have a nice day.\n\nNew paragraph."
+        val chunks = ArticleLoader.chunk(text)
+        assertEquals(listOf("en", "bn", "hi", "en", "en"), chunks.map { it.lang })
+        assertEquals("আজ আবহাওয়া খুব মনোরম। আমরা বাইরে যাব।", chunks[1].text)
+        assertEquals(listOf(true, false, false, false, true), chunks.map { it.paraStart })
     }
 }

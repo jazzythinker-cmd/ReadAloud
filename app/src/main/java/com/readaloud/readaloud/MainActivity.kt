@@ -7,28 +7,58 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Spannable
+import android.text.SpannableStringBuilder
+import android.text.TextPaint
+import android.text.method.LinkMovementMethod
+import android.text.style.BackgroundColorSpan
+import android.text.style.ClickableSpan
+import android.text.style.ForegroundColorSpan
+import android.view.LayoutInflater
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
-import android.widget.Button
-import android.widget.SeekBar
-import android.widget.Spinner
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
-import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.widget.NestedScrollView
+import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.progressindicator.LinearProgressIndicator
+import com.google.android.material.slider.Slider
+import com.google.android.material.snackbar.Snackbar
+import com.google.android.material.textfield.MaterialAutoCompleteTextView
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var tvContent: TextView
+    private lateinit var tvTitle: TextView
     private lateinit var tvStatus: TextView
-    private lateinit var btnPlayPause: Button
-    private lateinit var btnBubble: Button
-    private lateinit var spinnerVoice: Spinner
-    private var shownText: String? = null
-    private var voiceNames: List<String> = emptyList()
+    private lateinit var tvProgress: TextView
+    private lateinit var tvLang: TextView
+    private lateinit var progress: LinearProgressIndicator
+    private lateinit var btnPlayPause: MaterialButton
+    private lateinit var etInput: TextInputEditText
+    private lateinit var scroll: NestedScrollView
+
+    private var shownChunks: List<ArticleLoader.Chunk>? = null
+    private var chunkRanges: List<IntRange> = emptyList()
+    private var highlighted = -1
     private var pendingBubble = false
+    private val highlightBg by lazy { BackgroundColorSpan(MaterialColors.getColor(tvContent, com.google.android.material.R.attr.colorTertiaryContainer)) }
+    private val highlightFg by lazy { ForegroundColorSpan(MaterialColors.getColor(tvContent, com.google.android.material.R.attr.colorOnTertiaryContainer)) }
 
     private val listener: () -> Unit = { render() }
+
+    private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) Reader.readUri(this, uri)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,32 +66,37 @@ class MainActivity : AppCompatActivity() {
         Reader.init(this)
 
         tvContent = findViewById(R.id.tvContent)
+        tvTitle = findViewById(R.id.tvTitle)
         tvStatus = findViewById(R.id.tvStatus)
+        tvProgress = findViewById(R.id.tvProgress)
+        tvLang = findViewById(R.id.tvLang)
+        progress = findViewById(R.id.progress)
         btnPlayPause = findViewById(R.id.btnPlayPause)
-        btnBubble = findViewById(R.id.btnBubble)
-        spinnerVoice = findViewById(R.id.spinnerVoice)
+        etInput = findViewById(R.id.etInput)
+        scroll = findViewById(R.id.scrollContent)
+        tvContent.movementMethod = LinkMovementMethod.getInstance()
+
+        findViewById<MaterialToolbar>(R.id.toolbar).apply {
+            inflateMenu(R.menu.main)
+            setOnMenuItemClickListener { if (it.itemId == R.id.action_settings) showSettings(); true }
+        }
+
+        findViewById<TextInputLayout>(R.id.inputLayout).setEndIconOnClickListener { readTypedInput() }
+        etInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_GO) { readTypedInput(); true } else false
+        }
+        findViewById<MaterialButton>(R.id.btnPaste).setOnClickListener { pasteAndRead() }
+        findViewById<MaterialButton>(R.id.btnOpenFile).setOnClickListener {
+            openFile.launch(arrayOf("application/pdf", "text/plain", "text/html"))
+        }
 
         btnPlayPause.setOnClickListener {
-            if (Reader.state == Reader.State.IDLE && Reader.text.isBlank()) toast("Share a link, PDF or text, or use Paste & Read")
+            if (Reader.chunks.isEmpty()) snack("Paste a link or text, or open a PDF first")
             else Reader.togglePause()
         }
-        findViewById<Button>(R.id.btnStop).setOnClickListener { Reader.stop() }
-        findViewById<Button>(R.id.btnBack).setOnClickListener { Reader.skip(-1) }
-        findViewById<Button>(R.id.btnForward).setOnClickListener { Reader.skip(1) }
-        findViewById<Button>(R.id.btnPaste).setOnClickListener { pasteAndRead() }
-        findViewById<Button>(R.id.btnVoices).setOnClickListener { Reader.openVoiceInstaller(this) }
-        btnBubble.setOnClickListener { toggleBubble() }
-
-        // 0..100 -> 0.5x..2.0x speed and 0.5..1.5 pitch
-        bindSeek(R.id.seekSpeed, ((Reader.rate - 0.5f) / 1.5f * 100).toInt()) { Reader.rate = 0.5f + it * 1.5f / 100 }
-        bindSeek(R.id.seekPitch, ((Reader.pitch - 0.5f) * 100).toInt()) { Reader.pitch = 0.5f + it / 100f }
-
-        spinnerVoice.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                voiceNames.getOrNull(pos)?.takeIf { it != Reader.currentVoiceName() }?.let { Reader.selectVoice(it) }
-            }
-            override fun onNothingSelected(p: AdapterView<*>?) {}
-        }
+        findViewById<MaterialButton>(R.id.btnStop).setOnClickListener { Reader.stop() }
+        findViewById<MaterialButton>(R.id.btnBack).setOnClickListener { Reader.skip(-1) }
+        findViewById<MaterialButton>(R.id.btnForward).setOnClickListener { Reader.skip(1) }
 
         handleIntent(intent)
     }
@@ -81,7 +116,7 @@ class MainActivity : AppCompatActivity() {
         if (pendingBubble && Settings.canDrawOverlays(this)) {
             pendingBubble = false
             ReaderService.send(this, ReaderService.ACTION_SHOW_BUBBLE)
-            btnBubble.postDelayed({ render() }, 300)
+            snack("Floating bubble is on. Copy anything, then tap the bubble.")
         }
     }
 
@@ -112,73 +147,155 @@ class MainActivity : AppCompatActivity() {
         intent.action = null // don't re-read on rotation
     }
 
+    // ---------- Input ----------
+
+    private fun readTypedInput() {
+        val text = etInput.text?.toString().orEmpty()
+        if (text.isBlank()) { snack("Type or paste a link or some text first"); return }
+        hideKeyboard()
+        etInput.text = null
+        Reader.readInput(this, text, "Typed text")
+    }
+
     private fun pasteAndRead() {
         val cm = getSystemService(ClipboardManager::class.java)
         val clip = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
-        if (clip.isNullOrBlank()) toast("Clipboard is empty. Copy some text or a link first.")
+        if (clip.isNullOrBlank()) snack("Clipboard is empty. Copy some text or a link first.")
         else Reader.readInput(this, clip, "Copied text")
     }
 
-    private fun toggleBubble() {
-        if (ReaderService.bubbleShown) {
-            ReaderService.send(this, ReaderService.ACTION_HIDE_BUBBLE)
-            btnBubble.postDelayed({ render() }, 300)
+    private fun hideKeyboard() {
+        etInput.clearFocus()
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(etInput.windowToken, 0)
+    }
+
+    // ---------- Rendering ----------
+
+    private fun render() {
+        tvStatus.text = Reader.status
+        val speaking = Reader.state == Reader.State.SPEAKING
+        btnPlayPause.setIconResource(if (speaking) R.drawable.ic_pause else R.drawable.ic_play)
+        btnPlayPause.contentDescription = if (speaking) "Pause" else "Play"
+
+        val chunks = Reader.chunks
+        if (chunks !== shownChunks) showChunks(chunks)
+        val total = chunks.size
+        progress.isIndeterminate = Reader.state == Reader.State.LOADING
+        if (total > 0) {
+            progress.setProgressCompat(((Reader.index + 1) * 100f / total).roundToInt(), true)
+            tvProgress.text = "Sentence ${Reader.index + 1} of $total"
+            tvLang.text = Reader.LANGUAGES[chunks[Reader.index.coerceIn(0, total - 1)].lang]
+        } else {
+            if (!progress.isIndeterminate) progress.setProgressCompat(0, false)
+            tvProgress.text = if (Reader.state == Reader.State.LOADING) "Loading…" else "Nothing loaded"
+            tvLang.text = ""
+        }
+        highlight(if (total > 0 && Reader.state != Reader.State.IDLE) Reader.index else -1)
+    }
+
+    private fun showChunks(chunks: List<ArticleLoader.Chunk>) {
+        shownChunks = chunks
+        highlighted = -1
+        if (chunks.isEmpty()) {
+            tvTitle.text = "Listen to anything"
+            tvContent.text = "Paste a web link or any text above, open a PDF, or share a page to ReadAloud.\n\n" +
+                "English, हिन्दी and বাংলা are detected sentence by sentence and read in a matching Indian voice.\n\n" +
+                "Turn on the floating bubble in Settings to read from any app."
+            chunkRanges = emptyList()
             return
         }
+        tvTitle.text = Reader.title
+        val sb = SpannableStringBuilder()
+        val ranges = ArrayList<IntRange>(chunks.size)
+        chunks.forEachIndexed { i, c ->
+            if (i > 0) sb.append(if (c.paraStart) "\n\n" else " ")
+            val start = sb.length
+            sb.append(c.text)
+            ranges += start until sb.length
+            // Tap a sentence to read from there.
+            sb.setSpan(object : ClickableSpan() {
+                override fun onClick(widget: View) = Reader.seekTo(i)
+                override fun updateDrawState(ds: TextPaint) { /* keep normal text look */ }
+            }, start, sb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        chunkRanges = ranges
+        tvContent.setText(sb, TextView.BufferType.SPANNABLE)
+        scroll.scrollTo(0, 0)
+    }
+
+    private fun highlight(i: Int) {
+        if (i == highlighted) return
+        highlighted = i
+        val text = tvContent.text as? Spannable ?: return
+        text.removeSpan(highlightBg)
+        text.removeSpan(highlightFg)
+        val r = chunkRanges.getOrNull(i) ?: return
+        text.setSpan(highlightBg, r.first, r.last + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        text.setSpan(highlightFg, r.first, r.last + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        tvContent.post {
+            val layout = tvContent.layout ?: return@post
+            val y = tvContent.top + layout.getLineTop(layout.getLineForOffset(r.first))
+            scroll.smoothScrollTo(0, (y - scroll.height / 3).coerceAtLeast(0))
+        }
+    }
+
+    // ---------- Settings sheet ----------
+
+    private fun showSettings() {
+        val view = LayoutInflater.from(this).inflate(R.layout.sheet_settings, null)
+        val sheet = BottomSheetDialog(this)
+        sheet.setContentView(view)
+
+        mapOf("en" to (R.id.tilEn to R.id.ddEn), "hi" to (R.id.tilHi to R.id.ddHi), "bn" to (R.id.tilBn to R.id.ddBn))
+            .forEach { (lang, ids) -> bindVoicePicker(lang, view.findViewById(ids.first), view.findViewById(ids.second)) }
+
+        view.findViewById<MaterialButton>(R.id.btnDownloadVoices).setOnClickListener { Reader.openVoiceInstaller(this) }
+
+        bindSlider(view.findViewById(R.id.sliderSpeed), Reader.rate) { Reader.rate = it }
+        bindSlider(view.findViewById(R.id.sliderPitch), Reader.pitch) { Reader.pitch = it }
+
+        view.findViewById<MaterialSwitch>(R.id.switchBubble).apply {
+            isChecked = ReaderService.bubbleShown
+            setOnCheckedChangeListener { _, on -> if (on) enableBubble() else ReaderService.send(context, ReaderService.ACTION_HIDE_BUBBLE) }
+        }
+        sheet.show()
+    }
+
+    private fun bindVoicePicker(lang: String, til: TextInputLayout, dd: MaterialAutoCompleteTextView) {
+        val voices = Reader.voicesFor(lang)
+        if (voices.isEmpty()) {
+            til.isEnabled = false
+            dd.setText("Not installed", false)
+            til.helperText = "Tap “Download more voices” and add ${Reader.LANGUAGES[lang]}"
+            return
+        }
+        val labels = voices.mapIndexed { i, v ->
+            val kind = if (v.isNetworkConnectionRequired) "natural, online" else "offline"
+            "Voice ${i + 1} · ${v.locale.displayCountry} · $kind"
+        }
+        dd.setSimpleItems(labels.toTypedArray())
+        val current = voices.indexOfFirst { it.name == Reader.savedVoiceName(lang) }.coerceAtLeast(0)
+        dd.setText(labels[current], false)
+        dd.setOnItemClickListener { _, _, pos, _ -> Reader.selectVoice(lang, voices[pos].name) }
+    }
+
+    private fun bindSlider(slider: Slider, value: Float, onChange: (Float) -> Unit) {
+        // Snap to the slider's step; an off-step value makes Slider throw.
+        val steps = ((value - slider.valueFrom) / slider.stepSize).roundToInt()
+        slider.value = (slider.valueFrom + steps * slider.stepSize).coerceIn(slider.valueFrom, slider.valueTo)
+        slider.addOnChangeListener { _, v, fromUser -> if (fromUser) onChange(v) }
+    }
+
+    private fun enableBubble() {
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         if (Settings.canDrawOverlays(this)) {
             ReaderService.send(this, ReaderService.ACTION_SHOW_BUBBLE)
-            btnBubble.postDelayed({ render() }, 300)
         } else {
             pendingBubble = true
-            toast("Allow 'Display over other apps' for ReadAloud, then come back")
+            snack("Allow “Display over other apps” for ReadAloud, then come back")
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
     }
 
-    private fun render() {
-        tvStatus.text = Reader.status
-        btnPlayPause.text = when (Reader.state) {
-            Reader.State.SPEAKING -> "Pause"
-            Reader.State.PAUSED -> "Resume"
-            else -> "Play"
-        }
-        btnBubble.text = if (ReaderService.bubbleShown) "Hide floating bubble" else "Show floating bubble"
-        if (shownText != Reader.text) {
-            shownText = Reader.text
-            tvContent.text = Reader.text.ifBlank {
-                "Share a web link, PDF or text to ReadAloud.\n\n" +
-                    "Or turn on the floating bubble: copy any text or link in any app, then tap the bubble. " +
-                    "Tap again to pause, long-press to stop.\n\n" +
-                    "You can also select text anywhere and choose \"Read Aloud\" from the menu."
-            }
-        }
-        refreshVoices()
-    }
-
-    private fun refreshVoices() {
-        val voices = Reader.indianVoices()
-        val names = voices.map { it.name }
-        if (names == voiceNames) return
-        voiceNames = names
-        val labels = voices.map { v ->
-            val lang = if (v.locale.language == "hi") "Hindi" else "Indian English"
-            val kind = if (v.isNetworkConnectionRequired) "natural, online" else "offline"
-            "$lang • ${v.name.substringAfter("-x-").substringBefore("-")} • $kind"
-        }.ifEmpty { listOf("No Indian voice yet — tap 'Get Indian voices'") }
-        spinnerVoice.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
-        names.indexOf(Reader.currentVoiceName()).takeIf { it >= 0 }?.let { spinnerVoice.setSelection(it) }
-    }
-
-    private fun bindSeek(id: Int, initial: Int, onChange: (Int) -> Unit) {
-        val seek = findViewById<SeekBar>(id)
-        seek.progress = initial.coerceIn(0, 100)
-        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) { if (fromUser) onChange(p) }
-            override fun onStartTrackingTouch(s: SeekBar) {}
-            override fun onStopTrackingTouch(s: SeekBar) {}
-        })
-    }
-
-    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+    private fun snack(msg: String) = Snackbar.make(findViewById(R.id.root), msg, Snackbar.LENGTH_LONG).show()
 }
