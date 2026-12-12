@@ -53,7 +53,8 @@ object ArchiveBook {
         }
 
         // 2. PDF
-        val pdf = names.entries.filter { it.key.endsWith(".pdf", true) }
+        // Borrow-only books also list an "ACS Encrypted PDF" that can't be opened
+        val pdf = names.entries.filter { it.key.endsWith(".pdf", true) && !it.value.optString("format").contains("Encrypted") }
             .sortedWith(compareByDescending<Map.Entry<String, JSONObject>> { it.value.optString("format") == "Text PDF" }
                 .thenBy { it.value.optString("size").toLongOrNull() ?: Long.MAX_VALUE })
             .firstOrNull()
