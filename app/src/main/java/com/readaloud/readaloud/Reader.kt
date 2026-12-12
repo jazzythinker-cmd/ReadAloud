@@ -167,7 +167,12 @@ object Reader {
         if (url != null && ArticleLoader.isLinkShare(input)) readUrl(ctx, url) else speak(input, label)
     }
 
-    fun readUrl(ctx: Context, url: String) = load("Fetching article…") {
+    fun readUrl(ctx: Context, link: String) {
+        ArchiveOrg.parseItem(link)?.let { return readArchiveBook(ctx, it) }
+        readArticle(ctx, ArchiveOrg.waybackRaw(link) ?: link)
+    }
+
+    private fun readArticle(ctx: Context, url: String) = load("Fetching article…") {
         val fetched = try { ArticleLoader.fetch(url) } catch (e: Exception) { null }
         // JS-heavy or bot-protected sites: render in a real WebView and extract from the result.
         if (fetched == null || fetched.text.length < 300) {
@@ -184,7 +189,10 @@ object Reader {
         if (scheme == "http" || scheme == "https") return readUrl(ctx, uri.toString())
         val cr = ctx.contentResolver
         val name = displayName(ctx, uri)
-        if (cr.getType(uri)?.contains("pdf") == true || name.lowercase().endsWith(".pdf")) return readPdf(ctx, uri, name)
+        if (cr.getType(uri)?.contains("pdf") == true || name.lowercase().endsWith(".pdf")) {
+            val appCtx = ctx.applicationContext
+            return readPaged(name.removeSuffix(".pdf").removeSuffix(".PDF"), "Opening PDF…") { PdfText.fromUri(appCtx, uri) }
+        }
         load("Opening file…") {
             val body = cr.openInputStream(uri)?.use { it.reader().readText() } ?: throw IllegalStateException("Cannot open file")
             if (body.trimStart().startsWith("<")) ArticleLoader.extract(body) else ArticleLoader.Article(name, body)
@@ -196,15 +204,25 @@ object Reader {
             ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
     } catch (e: Exception) { null } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "File"
 
-    private fun readPdf(ctx: Context, uri: Uri, name: String) {
+    /** An archive.org book: its OCR text page by page, or its PDF when there is no usable text. */
+    private fun readArchiveBook(ctx: Context, item: ArchiveOrg.Item) {
+        val appCtx = ctx.applicationContext
+        readPaged(item.id, "Opening archive.org book…", item.startPage) { ArchiveBook.open(appCtx, item.id) { t, msg ->
+            if (t != null) title = t
+            if (msg != null) setStatus(msg)
+        } }
+    }
+
+    /** Read a document page by page; [startPage] (1-based) jumps there once it is ready. */
+    private fun readPaged(name: String, msg: String, startPage: Int = 0, open: suspend () -> PagedText) {
         resetSource()
         state = State.LOADING
-        title = name.removeSuffix(".pdf").removeSuffix(".PDF")
-        setStatus("Opening PDF…")
-        val appCtx = ctx.applicationContext
+        title = name
+        pendingPage = startPage.coerceAtLeast(0)
+        setStatus(msg)
         pdfJob = scope.launch {
             try {
-                val pdf = withContext(Dispatchers.IO) { PdfText(appCtx, uri) }
+                val pdf = withContext(Dispatchers.IO) { open() }
                 try {
                     pageCount = pdf.pageCount
                     morePages = true
@@ -224,8 +242,8 @@ object Reader {
             } catch (e: Exception) {
                 morePages = false
                 if (chunks.isEmpty()) state = State.IDLE
-                setStatus("Couldn't read the PDF: ${e.message ?: e.javaClass.simpleName}")
-                toast("Couldn't read the PDF: ${e.message}")
+                setStatus("Couldn't read it: ${e.message ?: e.javaClass.simpleName}")
+                toast("Couldn't read it: ${e.message}")
             }
         }
     }
@@ -237,7 +255,7 @@ object Reader {
             chunks = chunks + added
             when {
                 pendingPage in 1..page -> { val p = pendingPage; pendingPage = 0; goToPage(p); return }
-                state == State.LOADING -> {
+                state == State.LOADING && pendingPage == 0 -> {
                     state = State.SPEAKING
                     ReaderService.ensureRunning(app)
                     if (ready) speakCurrent()
@@ -252,8 +270,12 @@ object Reader {
         morePages = false
         if (chunks.isEmpty()) {
             state = State.IDLE
-            setStatus("No readable text found in this PDF")
-            toast("No readable text found in this PDF")
+            setStatus("No readable text found")
+            toast("No readable text found")
+        } else if (state == State.LOADING) {
+            // The linked page had no text after it: start from the beginning instead
+            pendingPage = 0
+            seekTo(0)
         } else if (waitingForPage) {
             waitingForPage = false
             finish()

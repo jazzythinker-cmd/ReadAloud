@@ -15,15 +15,20 @@ import java.io.File
  * 2. Pages with no usable text (scans, or fonts that hide the real letters, common in Bengali PDFs)
  *    are rendered and read with Tesseract OCR (Bengali, Hindi, English).
  */
-class PdfText(private val ctx: Context, uri: Uri) : AutoCloseable {
+class PdfText(private val ctx: Context, private val file: File) : PagedText {
 
-    private val file: File = File(ctx.cacheDir, "current.pdf").also { f ->
-        // Copy first: PdfRenderer needs a seekable file, and some share providers only give a stream.
-        ctx.contentResolver.openInputStream(uri)?.use { input -> f.outputStream().use { input.copyTo(it) } }
-            ?: throw IllegalStateException("Cannot open the PDF")
+    companion object {
+        /** Copy first: PdfRenderer needs a seekable file, and some share providers only give a stream. */
+        fun fromUri(ctx: Context, uri: Uri): PdfText {
+            val f = File(ctx.cacheDir, "current.pdf")
+            ctx.contentResolver.openInputStream(uri)?.use { input -> f.outputStream().use { input.copyTo(it) } }
+                ?: throw IllegalStateException("Cannot open the PDF")
+            return PdfText(ctx, f)
+        }
     }
+
     private val embedded: List<String?>
-    val pageCount: Int
+    override val pageCount: Int
     private var renderer: PdfRenderer? = null
     private var tess: TessBaseAPI? = null
     private var tessLangs = ""     // languages to use for the next page
@@ -50,10 +55,10 @@ class PdfText(private val ctx: Context, uri: Uri) : AutoCloseable {
     }
 
     /** True when page [i] (0-based) needs OCR, which takes a few seconds. */
-    fun needsOcr(i: Int) = embedded.getOrNull(i) == null
+    override fun needsOcr(i: Int) = embedded.getOrNull(i) == null
 
     /** Text of page [i] (0-based); empty if nothing readable was found. */
-    fun page(i: Int): String {
+    override fun page(i: Int): String {
         embedded.getOrNull(i)?.let { return it }
         return try { ocr(i) } catch (e: Exception) { "" }
     }
@@ -108,4 +113,19 @@ class PdfText(private val ctx: Context, uri: Uri) : AutoCloseable {
         tess?.recycle(); tess = null
         renderer?.close(); renderer = null
     }
+}
+
+/** A document read page by page (PDF, archive.org book). Pages are 0-based here. */
+interface PagedText : AutoCloseable {
+    val pageCount: Int
+    /** True when page [i] takes seconds to prepare (OCR). */
+    fun needsOcr(i: Int): Boolean = false
+    fun page(i: Int): String
+    override fun close() {}
+}
+
+/** Pages already in memory. */
+class TextPages(private val pages: List<String>) : PagedText {
+    override val pageCount get() = pages.size
+    override fun page(i: Int) = pages[i]
 }

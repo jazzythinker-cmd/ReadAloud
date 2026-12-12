@@ -17,6 +17,9 @@ Reads aloud content from web pages, PDFs, or text shared to the app.
   language in Settings; Google's "natural, online" voices sound the most human.
 - **In-app input**: Paste a link or any text into the box, use **Paste & read**, or **Open PDF**.
 - **Reading view**: The sentence being read is highlighted; tap any sentence to jump there.
+- **archive.org**: Book links (`archive.org/details/...`) are read page by page from archive.org's own
+  OCR text, or from the book's PDF when that text is missing or unusable; a link to a page starts there.
+  Wayback Machine links are read without the Wayback toolbar. Borrow-only books can't be downloaded.
 - **PDFs**: Reads page by page with **Go to page** navigation. Embedded text comes from pdfbox-android
   (Bengali/Hindi letter order repaired). Scanned pages, and Bengali PDFs whose fonts hide the real text
   (including Bijoy/SutonnyMJ), are read with Tesseract OCR (Bengali, Hindi, English). Reading starts
