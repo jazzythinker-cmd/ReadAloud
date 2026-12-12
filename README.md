@@ -17,6 +17,9 @@ Reads aloud content from web pages, PDFs, or text shared to the app.
   language in Settings; Google's "natural, online" voices sound the most human.
 - **In-app input**: Paste a link or any text into the box, use **Paste & read**, or **Open PDF**.
 - **Reading view**: The sentence being read is highlighted; tap any sentence to jump there.
+- **Photos**: **Photo** button takes a picture or picks up to 20 from the gallery; images shared to
+  the app or opened with **File** also work. Text is recognised on the phone (Bengali, Hindi, English);
+  several photos are read in order as pages.
 - **archive.org**: Book links (`archive.org/details/...`) are read page by page from archive.org's own
   OCR text, or from the book's PDF when that text is missing or unusable; a link to a page starts there.
   Wayback Machine links are read without the Wayback toolbar. Borrow-only books can't be downloaded.

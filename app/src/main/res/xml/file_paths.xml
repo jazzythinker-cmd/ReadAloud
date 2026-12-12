@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Camera photos to read (cache, replaced each time) -->
+    <cache-path name="photos" path="photos/" />
+</paths>

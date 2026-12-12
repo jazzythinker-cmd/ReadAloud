@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
-import com.googlecode.tesseract.android.TessBaseAPI
 import java.io.File
 
 /**
@@ -30,9 +29,7 @@ class PdfText(private val ctx: Context, private val file: File) : PagedText {
     private val embedded: List<String?>
     override val pageCount: Int
     private var renderer: PdfRenderer? = null
-    private var tess: TessBaseAPI? = null
-    private var tessLangs = ""     // languages to use for the next page
-    private var tessInitLangs = "" // languages the engine is loaded with
+    private val ocr = Ocr(ctx)
 
     init {
         embedded = try {
@@ -60,14 +57,14 @@ class PdfText(private val ctx: Context, private val file: File) : PagedText {
     /** Text of page [i] (0-based); empty if nothing readable was found. */
     override fun page(i: Int): String {
         embedded.getOrNull(i)?.let { return it }
-        return try { ocr(i) } catch (e: Exception) { "" }
+        return try { ocrPage(i) } catch (e: Exception) { "" }
     }
 
     private fun openRenderer(): PdfRenderer = renderer ?: PdfRenderer(
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     ).also { renderer = it }
 
-    private fun ocr(i: Int): String {
+    private fun ocrPage(i: Int): String {
         val r = openRenderer()
         val bitmap = r.openPage(i).use { page ->
             // ~200 dpi, capped so big pages don't run out of memory
@@ -78,39 +75,14 @@ class PdfText(private val ctx: Context, private val file: File) : PagedText {
             bmp
         }
         try {
-            val api = tessFor(tessLangs.ifEmpty { "ben+hin+eng" })
-            api.setImage(bitmap)
-            val text = api.getUTF8Text().orEmpty()
-            api.clear()
-            // After the first page, narrow to the script actually found: much faster.
-            if (tessLangs == "ben+hin+eng" && ArticleLoader.isReadable(text)) {
-                tessLangs = when (ArticleLoader.detectLang(text)) { "bn" -> "ben+eng"; "hi" -> "hin+eng"; else -> "eng" }
-            }
-            return text
+            return ocr.read(bitmap)
         } finally {
             bitmap.recycle()
         }
     }
 
-    private fun tessFor(langs: String): TessBaseAPI {
-        tess?.let { if (tessInitLangs == langs) return it; it.recycle() }
-        val dir = File(ctx.filesDir, "ocr")
-        val tessdata = File(dir, "tessdata").apply { mkdirs() }
-        for (l in listOf("ben", "hin", "eng")) {
-            val f = File(tessdata, "$l.traineddata")
-            if (!f.exists()) ctx.assets.open("tessdata/$l.traineddata").use { input -> f.outputStream().use { input.copyTo(it) } }
-        }
-        val api = TessBaseAPI()
-        if (!api.init(dir.absolutePath, langs)) { api.recycle(); throw IllegalStateException("OCR failed to start") }
-        api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
-        tess = api
-        tessLangs = langs
-        tessInitLangs = langs
-        return api
-    }
-
     override fun close() {
-        tess?.recycle(); tess = null
+        ocr.close()
         renderer?.close(); renderer = null
     }
 }

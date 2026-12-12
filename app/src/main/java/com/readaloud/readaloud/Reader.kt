@@ -189,6 +189,7 @@ object Reader {
         if (scheme == "http" || scheme == "https") return readUrl(ctx, uri.toString())
         val cr = ctx.contentResolver
         val name = displayName(ctx, uri)
+        if (isImage(ctx, uri, name)) return readImages(ctx, listOf(uri), name.substringBeforeLast('.'))
         if (cr.getType(uri)?.contains("pdf") == true || name.lowercase().endsWith(".pdf")) {
             val appCtx = ctx.applicationContext
             return readPaged(name.removeSuffix(".pdf").removeSuffix(".PDF"), "Opening PDF…") { PdfText.fromUri(appCtx, uri) }
@@ -197,6 +198,18 @@ object Reader {
             val body = cr.openInputStream(uri)?.use { it.reader().readText() } ?: throw IllegalStateException("Cannot open file")
             if (body.trimStart().startsWith("<")) ArticleLoader.extract(body) else ArticleLoader.Article(name, body)
         }
+    }
+
+    private val IMAGE_EXT = Regex("\\.(jpe?g|png|webp|heic|heif|bmp|gif)$", RegexOption.IGNORE_CASE)
+
+    fun isImage(ctx: Context, uri: Uri, name: String = displayName(ctx, uri)) =
+        ctx.contentResolver.getType(uri)?.startsWith("image/") == true || IMAGE_EXT.containsMatchIn(name)
+
+    /** Photos from the camera, gallery or a share: each one is a page, read with OCR. */
+    fun readImages(ctx: Context, uris: List<Uri>, name: String = if (uris.size == 1) "Photo" else "${uris.size} photos") {
+        if (uris.isEmpty()) return
+        val appCtx = ctx.applicationContext
+        readPaged(name, "Reading text in the photo…") { ImageText(appCtx, uris) }
     }
 
     private fun displayName(ctx: Context, uri: Uri): String = try {

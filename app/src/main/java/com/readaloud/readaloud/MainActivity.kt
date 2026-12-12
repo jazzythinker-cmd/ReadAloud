@@ -21,6 +21,7 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.NestedScrollView
@@ -65,9 +66,21 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) Reader.readUri(this, uri)
     }
 
+    private val pickPhotos = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
+        if (uris.isNotEmpty()) Reader.readImages(this, uris)
+    }
+
+    private var cameraUri: Uri? = null
+    private val takePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val uri = cameraUri
+        if (ok && uri != null) Reader.readImages(this, listOf(uri)) else if (!ok) snack("No photo taken")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        @Suppress("DEPRECATION")
+        cameraUri = savedInstanceState?.getParcelable("cameraUri") // the camera app may have recreated this screen
         Reader.init(this)
 
         tvContent = findViewById(R.id.tvContent)
@@ -99,11 +112,12 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<MaterialButton>(R.id.btnPaste).setOnClickListener { pasteAndRead() }
         findViewById<MaterialButton>(R.id.btnOpenFile).setOnClickListener {
-            openFile.launch(arrayOf("application/pdf", "text/plain", "text/html"))
+            openFile.launch(arrayOf("application/pdf", "image/*", "text/plain", "text/html"))
         }
+        findViewById<MaterialButton>(R.id.btnPhoto).setOnClickListener { choosePhotoSource() }
 
         btnPlayPause.setOnClickListener {
-            if (Reader.chunks.isEmpty()) snack("Paste a link or text, or open a PDF first")
+            if (Reader.chunks.isEmpty()) snack("Paste a link or text, or open a PDF or photo first")
             else Reader.togglePause()
         }
         findViewById<MaterialButton>(R.id.btnStop).setOnClickListener { Reader.stop() }
@@ -132,6 +146,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putParcelable("cameraUri", cameraUri)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -152,7 +171,10 @@ class MainActivity : AppCompatActivity() {
             }
             Intent.ACTION_SEND_MULTIPLE -> {
                 @Suppress("DEPRECATION")
-                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.firstOrNull()?.let { Reader.readUri(this, it) }
+                val uris = intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+                // Several photos: read them in order as pages. Otherwise read the first file.
+                if (uris.size > 1 && uris.all { Reader.isImage(this, it) }) Reader.readImages(this, uris)
+                else uris.firstOrNull()?.let { Reader.readUri(this, it) }
             }
             Intent.ACTION_VIEW -> intent.data?.let { Reader.readUri(this, it) }
         }
@@ -266,6 +288,27 @@ class MainActivity : AppCompatActivity() {
             val y = tvContent.top + layout.getLineTop(layout.getLineForOffset(r.first))
             scroll.smoothScrollTo(0, (y - scroll.height / 3).coerceAtLeast(0))
         }
+    }
+
+    // ---------- Photos ----------
+
+    private fun choosePhotoSource() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Read text in a photo")
+            .setItems(arrayOf("Take a photo", "Choose from gallery")) { _, which ->
+                if (which == 0) openCamera()
+                else pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }
+            .show()
+    }
+
+    private fun openCamera() {
+        val dir = java.io.File(cacheDir, "photos").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() } // keep only the latest photo
+        val file = java.io.File(dir, "photo_${System.currentTimeMillis()}.jpg")
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
+        cameraUri = uri
+        try { takePhoto.launch(uri) } catch (e: android.content.ActivityNotFoundException) { snack("No camera app found") }
     }
 
     // ---------- Go to page ----------
