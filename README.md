@@ -17,6 +17,10 @@ Reads aloud content from web pages, PDFs, or text shared to the app.
   language in Settings; Google's "natural, online" voices sound the most human.
 - **In-app input**: Paste a link or any text into the box, use **Paste & read**, or **Open PDF**.
 - **Reading view**: The sentence being read is highlighted; tap any sentence to jump there.
+- **Natural speech**: Pauses between sentences, paragraphs and pages, like a person reading.
+  Optional **Studio voices** (Settings): Google Cloud Chirp 3 HD voices for Bengali, Hindi and Indian
+  English, using your own Google Cloud API key (Text-to-Speech API enabled; ~1M characters/month free,
+  then billed by Google). Audio is fetched a few sentences ahead; any error falls back to phone voices.
 - **Photos**: **Photo** button takes a picture or picks up to 20 from the gallery; images shared to
   the app or opened with **File** also work. Text is recognised on the phone (Bengali, Hindi, English);
   several photos are read in order as pages.

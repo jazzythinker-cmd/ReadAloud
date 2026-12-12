@@ -37,6 +37,11 @@ import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
+import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
@@ -365,6 +370,8 @@ class MainActivity : AppCompatActivity() {
         bindSlider(view.findViewById(R.id.sliderSpeed), Reader.rate) { Reader.rate = it }
         bindSlider(view.findViewById(R.id.sliderPitch), Reader.pitch) { Reader.pitch = it }
 
+        bindStudioVoices(view)
+
         view.findViewById<MaterialSwitch>(R.id.switchBubble).apply {
             isChecked = ReaderService.bubbleShown
             setOnCheckedChangeListener { _, on -> if (on) enableBubble() else ReaderService.send(context, ReaderService.ACTION_HIDE_BUBBLE) }
@@ -388,6 +395,60 @@ class MainActivity : AppCompatActivity() {
         val current = voices.indexOfFirst { it.name == Reader.savedVoiceName(lang) }.coerceAtLeast(0)
         dd.setText(labels[current], false)
         dd.setOnItemClickListener { _, _, pos, _ -> Reader.selectVoice(lang, voices[pos].name) }
+    }
+
+    private fun bindStudioVoices(view: View) {
+        val switch = view.findViewById<MaterialSwitch>(R.id.switchCloud)
+        val tilKey = view.findViewById<TextInputLayout>(R.id.tilCloudKey)
+        val etKey = view.findViewById<TextInputEditText>(R.id.etCloudKey)
+        val ddPersona = view.findViewById<MaterialAutoCompleteTextView>(R.id.ddPersona)
+        val btnCheck = view.findViewById<MaterialButton>(R.id.btnCheckKey)
+
+        fun showPersonas(list: List<String>) {
+            ddPersona.setSimpleItems(list.map { CloudVoice.label(it) }.toTypedArray())
+            val cur = CloudVoice.persona(this)
+            ddPersona.setText(CloudVoice.label(if (cur in list) cur else list.first()), false)
+            ddPersona.setOnItemClickListener { _, _, pos, _ ->
+                CloudVoice.setPersona(this, list[pos]); Reader.voiceSettingsChanged()
+            }
+        }
+        showPersonas(CloudVoice.DEFAULT_PERSONAS)
+        etKey.setText(CloudVoice.apiKey(this))
+        switch.isChecked = CloudVoice.enabled(this)
+
+        fun saveKey() {
+            val key = etKey.text?.toString().orEmpty()
+            if (key != CloudVoice.apiKey(this)) { CloudVoice.setApiKey(this, key); Reader.voiceSettingsChanged() }
+        }
+        fun check() {
+            saveKey()
+            val key = CloudVoice.apiKey(this)
+            if (key.isBlank()) { tilKey.error = "Paste your Google Cloud API key"; return }
+            tilKey.error = null
+            tilKey.helperText = "Checking…"
+            btnCheck.isEnabled = false
+            lifecycleScope.launch {
+                val result = withContext(Dispatchers.IO) { runCatching { CloudVoice.personas(key) } }
+                btnCheck.isEnabled = true
+                result.onSuccess { list ->
+                    if (list.isEmpty()) { tilKey.error = "No studio voices found for these languages"; tilKey.helperText = null }
+                    else { tilKey.helperText = "Key works: ${list.size} studio voices"; showPersonas(list) }
+                }.onFailure { tilKey.helperText = null; tilKey.error = it.message ?: "Couldn't reach Google" }
+            }
+        }
+        btnCheck.setOnClickListener { check() }
+        etKey.doAfterTextChanged { saveKey(); tilKey.error = null }
+        switch.setOnCheckedChangeListener { _, on ->
+            saveKey()
+            if (on && CloudVoice.apiKey(this).isBlank()) {
+                switch.isChecked = false
+                tilKey.error = "Paste your Google Cloud API key first"
+                return@setOnCheckedChangeListener
+            }
+            CloudVoice.setEnabled(this, on)
+            Reader.voiceSettingsChanged()
+            if (on) check()
+        }
     }
 
     private fun bindSlider(slider: Slider, value: Float, onChange: (Float) -> Unit) {

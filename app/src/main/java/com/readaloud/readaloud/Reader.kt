@@ -13,7 +13,12 @@ import android.speech.tts.Voice
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.util.Locale
 import kotlin.coroutines.resume
 
@@ -63,9 +69,15 @@ object Reader {
     private val warned = mutableSetOf<String>()
 
     var rate = 0.95f
-        set(v) { field = v; tts?.setSpeechRate(v); prefs().edit().putFloat("rate", v).apply() }
+        set(v) { field = v; tts?.setSpeechRate(v); prefs().edit().putFloat("rate", v).apply(); cloudAudio.clear() }
     var pitch = 1.0f
         set(v) { field = v; tts?.setPitch(v); prefs().edit().putFloat("pitch", v).apply() }
+
+    // Studio (Google Cloud) voice playback: audio per chunk, fetched ahead so there are no gaps
+    private var player: MediaPlayer? = null
+    private var playGen = 0
+    private val cloudAudio = HashMap<Int, Deferred<File>>()
+    private var cloudFailed = false
 
     private val listeners = mutableSetOf<() -> Unit>()
     fun addListener(l: () -> Unit) { listeners += l; l() }
@@ -324,6 +336,8 @@ object Reader {
         chunks = emptyList()
         index = 0
         sourceId++
+        cloudAudio.clear()
+        File(app.cacheDir, "cloud").listFiles()?.forEach { it.delete() }
     }
 
     private fun load(msg: String, block: suspend () -> ArticleLoader.Article) {
@@ -386,18 +400,90 @@ object Reader {
         notifyChanged()
     }
 
+    /** Silence before chunk [i], like a person breathing between paragraphs and pages (ms). */
+    private fun pauseBefore(i: Int): Long {
+        val c = chunks.getOrNull(i) ?: return 0
+        val prev = chunks.getOrNull(i - 1) ?: return 0
+        return when {
+            c.page != prev.page -> 900
+            c.paraStart -> 550
+            else -> 180
+        }
+    }
+
+    /** Called when studio voice settings change: try it again, with fresh audio. */
+    fun voiceSettingsChanged() {
+        cloudFailed = false
+        cloudAudio.clear()
+        currentLang = ""
+    }
+
+    private fun stopPlayer() {
+        playGen++
+        player?.release()
+        player = null
+    }
+
+    private fun cloudFile(i: Int): Deferred<File> = cloudAudio.getOrPut(i) {
+        val c = chunks[i]
+        val name = "s${sourceId}_${i}_${(rate * 100).toInt()}.mp3"
+        scope.async(Dispatchers.IO) {
+            val dir = File(app.cacheDir, "cloud").apply { mkdirs() }
+            File(dir, name).also { it.writeBytes(CloudVoice.synthesize(app, c.text, c.lang, rate)) }
+        }
+    }
+
+    private fun speakCloud(i: Int) {
+        tts?.stop()
+        stopPlayer()
+        val gen = ++playGen
+        val current = cloudFile(i)
+        for (j in i + 1..minOf(i + 2, chunks.lastIndex)) cloudFile(j) // fetch ahead
+        scope.launch {
+            val file = try { current.await() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                if (gen != playGen || state != State.SPEAKING) return@launch
+                cloudFailed = true
+                cloudAudio.clear()
+                toast("Studio voice unavailable (${e.message}). Using the phone's voice.")
+                speakCurrent()
+                return@launch
+            }
+            delay(pauseBefore(i))
+            if (gen != playGen || state != State.SPEAKING) return@launch
+            try {
+                player = MediaPlayer().apply {
+                    setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    setDataSource(file.path)
+                    setOnCompletionListener { if (gen == playGen) onChunkDone("chunk_$i") }
+                    setOnErrorListener { _, _, _ -> if (gen == playGen) onChunkDone("chunk_$i"); true }
+                    prepare()
+                    start()
+                }
+            } catch (e: Exception) {
+                onChunkDone("chunk_$i")
+            }
+        }
+    }
+
     private fun speakCurrent() {
-        val t = tts ?: return
         if (index >= chunks.size) {
             if (morePages) { waitingForPage = true; setStatus("Preparing page ${pagesLoaded + 1} of $pageCount…") }
             else finish()
             return
         }
         waitingForPage = false
+        setStatus(if (pageCount > 0) "Reading page ${chunks[index].page} of $pageCount: $title" else "Reading: $title")
+        if (!cloudFailed && CloudVoice.enabled(app)) return speakCloud(index)
+        stopPlayer()
+        val t = tts ?: return
         val id = "chunk_$index"
         useLanguage(chunks[index].lang)
-        t.speak(chunks[index].text, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
-        setStatus(if (pageCount > 0) "Reading page ${chunks[index].page} of $pageCount: $title" else "Reading: $title")
+        val pause = pauseBefore(index)
+        if (pause > 0) {
+            t.playSilentUtterance(pause, TextToSpeech.QUEUE_FLUSH, "pause_$index")
+            t.speak(chunks[index].text, TextToSpeech.QUEUE_ADD, Bundle(), id)
+        } else t.speak(chunks[index].text, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
     }
 
     private fun onChunkDone(id: String?) {
@@ -420,6 +506,7 @@ object Reader {
         if (state != State.SPEAKING) return
         state = State.PAUSED
         tts?.stop()
+        stopPlayer()
         setStatus(if (pageCount > 0) "Paused on page $currentPage" else "Paused")
     }
 
@@ -462,6 +549,7 @@ object Reader {
         val wasSpeaking = state == State.SPEAKING
         state = State.IDLE // set first so onDone from tts.stop() doesn't advance
         if (wasSpeaking) tts?.stop()
+        stopPlayer()
     }
 
     private fun setStatus(s: String) { status = s; notifyChanged() }
