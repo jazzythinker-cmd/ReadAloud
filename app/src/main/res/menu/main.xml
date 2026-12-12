@@ -2,6 +2,12 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <item
+        android:id="@+id/action_goto_page"
+        android:icon="@drawable/ic_pages"
+        android:title="Go to page"
+        android:visible="false"
+        app:showAsAction="always" />
+    <item
         android:id="@+id/action_settings"
         android:icon="@drawable/ic_tune"
         android:title="Voices and settings"

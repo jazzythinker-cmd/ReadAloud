@@ -145,8 +145,53 @@ object ArticleLoader {
         .replace(Regex("\\n{3,}"), "\n\n")
         .trim()
 
-    /** One piece of speech: [lang] is "en", "hi" or "bn"; [paraStart] marks a new paragraph. */
-    data class Chunk(val text: String, val lang: String, val paraStart: Boolean)
+    /**
+     * One piece of speech: [lang] is "en", "hi" or "bn"; [paraStart] marks a new paragraph;
+     * [page] is the 1-based PDF page, or 0 when the text has no pages.
+     */
+    data class Chunk(val text: String, val lang: String, val paraStart: Boolean, val page: Int = 0)
+
+    /** Chunks for one PDF page; its first chunk always starts a paragraph. */
+    fun chunkPage(pageText: String, page: Int): List<Chunk> =
+        chunk(tidyForSpeech(pageText)).mapIndexed { j, c -> c.copy(page = page, paraStart = c.paraStart || j == 0) }
+
+    /**
+     * Is extracted PDF text worth reading? Pages from scans come out empty, and Bengali PDFs whose
+     * fonts lack a Unicode map come out as symbols or private-use characters, and Bijoy/SutonnyMJ fonts
+     * store Bengali as Latin letters and symbols ("Avgvi †mvbvi evsjv"). Those go to OCR instead.
+     */
+    fun isReadable(t: String): Boolean {
+        var nonSpace = 0; var letters = 0; var junk = 0; var bijoy = 0; var indic = 0
+        for (c in t) {
+            if (c.isWhitespace()) continue
+            nonSpace++
+            when (c) {
+                in 'a'..'z', in 'A'..'Z' -> letters++
+                in '\u0900'..'\u097F', in '\u0980'..'\u09FF' -> { letters++; indic++ }
+                '\uFFFD', in '\uE000'..'\uF8FF', in '\u0000'..'\u001F' -> junk++
+                in BIJOY_MARKS -> bijoy++
+            }
+        }
+        val looksBijoy = indic == 0 && bijoy >= 3 && bijoy >= nonSpace * 0.01
+        return nonSpace >= 20 && letters >= nonSpace * 0.6 && junk <= nonSpace * 0.02 && !looksBijoy
+    }
+
+    // Symbols that Bijoy/SutonnyMJ-encoded Bengali is full of, but normal English text almost never uses.
+    private const val BIJOY_MARKS = "\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\u00A8\u00A9\u00AA\u00AB\u00AF\u00B0\u00B1\u00B2\u00B3\u00B4\u00B5\u00B6\u00B8\u00B9\u00BA\u00BB\u00BC\u00BD\u00BE\u00BF\u00D6\u00D7\u00D8\u00DA\u00DB\u00DC\u00DD\u00DE"
+
+    private const val BN_C = "[\\u0995-\\u09B9\\u09CE\\u09DC-\\u09DF]\\u09BC?"
+    private const val HI_C = "[\\u0915-\\u0939\\u0958-\\u095F]\\u093C?"
+    // A pre-base vowel sign (ি ে ৈ / ि) not preceded by a consonant can only come from text extracted in
+    // visual order (as drawn), so move it after the consonant cluster it belongs to.
+    private val BN_VISUAL = Regex("(?<![\\u0995-\\u09B9\\u09CE\\u09DC-\\u09DF\\u09BC\\u09CD])([\\u09BF\\u09C7\\u09C8])((?:$BN_C\\u09CD)*$BN_C)")
+    private val HI_VISUAL = Regex("(?<![\\u0915-\\u0939\\u0958-\\u095F\\u093C\\u094D])(\\u093F)((?:$HI_C\\u094D)*$HI_C)")
+
+    /** Repair Bengali/Hindi text that a PDF stored in visual order, e.g. "িক" -> "কি", "েকা" -> "কো". */
+    fun fixIndicOrder(t: String): String = t
+        .replace(BN_VISUAL, "$2$1")
+        .replace(HI_VISUAL, "$2$1")
+        .replace("\u09C7\u09BE", "\u09CB") // ে + া = ো
+        .replace("\u09C7\u09D7", "\u09CC") // ে + ৗ = ৌ
 
     /** Script-based language guess: Bengali and Devanagari letters vs Latin letters. */
     fun detectLang(s: String): String {

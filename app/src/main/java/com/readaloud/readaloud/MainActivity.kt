@@ -14,6 +14,8 @@ import android.text.method.LinkMovementMethod
 import android.text.style.BackgroundColorSpan
 import android.text.style.ClickableSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -26,6 +28,7 @@ import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.slider.Slider
@@ -46,6 +49,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPlayPause: MaterialButton
     private lateinit var etInput: TextInputEditText
     private lateinit var scroll: NestedScrollView
+    private lateinit var toolbar: MaterialToolbar
+    private var shownSource = -1
 
     private var shownChunks: List<ArticleLoader.Chunk>? = null
     private var chunkRanges: List<IntRange> = emptyList()
@@ -76,10 +81,17 @@ class MainActivity : AppCompatActivity() {
         scroll = findViewById(R.id.scrollContent)
         tvContent.movementMethod = LinkMovementMethod.getInstance()
 
-        findViewById<MaterialToolbar>(R.id.toolbar).apply {
+        toolbar = findViewById<MaterialToolbar>(R.id.toolbar).apply {
             inflateMenu(R.menu.main)
-            setOnMenuItemClickListener { if (it.itemId == R.id.action_settings) showSettings(); true }
+            setOnMenuItemClickListener {
+                when (it.itemId) {
+                    R.id.action_settings -> showSettings()
+                    R.id.action_goto_page -> showGoToPage()
+                }
+                true
+            }
         }
+        tvProgress.setOnClickListener { if (Reader.pageCount > 0) showGoToPage() }
 
         findViewById<TextInputLayout>(R.id.inputLayout).setEndIconOnClickListener { readTypedInput() }
         etInput.setOnEditorActionListener { _, actionId, _ ->
@@ -177,17 +189,25 @@ class MainActivity : AppCompatActivity() {
         btnPlayPause.setIconResource(if (speaking) R.drawable.ic_pause else R.drawable.ic_play)
         btnPlayPause.contentDescription = if (speaking) "Pause" else "Play"
 
+        toolbar.menu.findItem(R.id.action_goto_page)?.isVisible = Reader.pageCount > 0
         val chunks = Reader.chunks
         if (chunks !== shownChunks) showChunks(chunks)
         val total = chunks.size
         progress.isIndeterminate = Reader.state == Reader.State.LOADING
         if (total > 0) {
-            progress.setProgressCompat(((Reader.index + 1) * 100f / total).roundToInt(), true)
-            tvProgress.text = "Sentence ${Reader.index + 1} of $total"
+            val pages = Reader.pageCount
+            val done = if (pages > 0) Reader.currentPage * 100f / pages else (Reader.index + 1) * 100f / total
+            progress.setProgressCompat(done.roundToInt(), true)
+            tvProgress.text = if (pages > 0) "Page ${Reader.currentPage} of $pages  ·  Go to page"
+                else "Sentence ${Reader.index + 1} of $total"
             tvLang.text = Reader.LANGUAGES[chunks[Reader.index.coerceIn(0, total - 1)].lang]
         } else {
             if (!progress.isIndeterminate) progress.setProgressCompat(0, false)
-            tvProgress.text = if (Reader.state == Reader.State.LOADING) "Loading…" else "Nothing loaded"
+            tvProgress.text = when {
+                Reader.state == Reader.State.LOADING && Reader.pageCount > 0 -> "Preparing page 1 of ${Reader.pageCount}…"
+                Reader.state == Reader.State.LOADING -> "Loading…"
+                else -> "Nothing loaded"
+            }
             tvLang.text = ""
         }
         highlight(if (total > 0 && Reader.state != Reader.State.IDLE) Reader.index else -1)
@@ -207,8 +227,16 @@ class MainActivity : AppCompatActivity() {
         tvTitle.text = Reader.title
         val sb = SpannableStringBuilder()
         val ranges = ArrayList<IntRange>(chunks.size)
+        val labelColor = MaterialColors.getColor(tvContent, com.google.android.material.R.attr.colorOnSurfaceVariant)
         chunks.forEachIndexed { i, c ->
-            if (i > 0) sb.append(if (c.paraStart) "\n\n" else " ")
+            if (c.page > 0 && c.page != chunks.getOrNull(i - 1)?.page) {
+                // Page heading, e.g. "Page 12"
+                if (i > 0) sb.append("\n\n")
+                val h = sb.length
+                sb.append("Page ${c.page}\n")
+                sb.setSpan(RelativeSizeSpan(0.75f), h, sb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(ForegroundColorSpan(labelColor), h, sb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            } else if (i > 0) sb.append(if (c.paraStart) "\n\n" else " ")
             val start = sb.length
             sb.append(c.text)
             ranges += start until sb.length
@@ -220,7 +248,8 @@ class MainActivity : AppCompatActivity() {
         }
         chunkRanges = ranges
         tvContent.setText(sb, TextView.BufferType.SPANNABLE)
-        scroll.scrollTo(0, 0)
+        // New document: back to the top. More PDF pages arriving: keep the reading position.
+        if (shownSource != Reader.sourceId) { shownSource = Reader.sourceId; scroll.scrollTo(0, 0) }
     }
 
     private fun highlight(i: Int) {
@@ -238,6 +267,45 @@ class MainActivity : AppCompatActivity() {
             scroll.smoothScrollTo(0, (y - scroll.height / 3).coerceAtLeast(0))
         }
     }
+
+    // ---------- Go to page ----------
+
+    private fun showGoToPage() {
+        val pages = Reader.pageCount
+        if (pages == 0) return
+        val til = TextInputLayout(this).apply {
+            hint = "Page (1–$pages)"
+            setPadding(dp(24), dp(8), dp(24), 0)
+        }
+        val et = TextInputEditText(til.context).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setText(Reader.currentPage.takeIf { it > 0 }?.toString().orEmpty())
+            selectAll()
+        }
+        til.addView(et)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle("Go to page")
+            .setView(til)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Go", null)
+            .create()
+        val go: () -> Unit = {
+            val p = et.text?.toString()?.toIntOrNull()
+            val msg = if (p == null) "Type a page number from 1 to $pages" else Reader.goToPage(p)
+            if (msg == null || p != null && p in 1..pages) { dialog.dismiss(); msg?.let { snack(it) } }
+            else { til.error = msg }
+        }
+        et.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_GO) { go(); true } else false }
+        dialog.setOnShowListener {
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener { go() }
+            et.requestFocus()
+        }
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialog.show()
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     // ---------- Settings sheet ----------
 

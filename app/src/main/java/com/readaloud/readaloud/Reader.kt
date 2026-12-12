@@ -13,7 +13,9 @@ import android.speech.tts.Voice
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -46,6 +48,17 @@ object Reader {
     var status = "Starting voice engine…"; private set
     var chunks: List<ArticleLoader.Chunk> = emptyList(); private set
     var index = 0; private set
+    /** Changes whenever a new text/link/file is loaded, so the screen knows to scroll back to the top. */
+    var sourceId = 0; private set
+
+    // PDF state: pages are added one by one (OCR can take seconds per page), reading starts at the first.
+    var pageCount = 0; private set
+    private var pagesLoaded = 0
+    private var morePages = false
+    private var waitingForPage = false
+    private var pendingPage = 0
+    private var pdfJob: Job? = null
+    val currentPage get() = chunks.getOrNull(index)?.page ?: 0
     private var currentLang = ""
     private val warned = mutableSetOf<String>()
 
@@ -169,25 +182,117 @@ object Reader {
     fun readUri(ctx: Context, uri: Uri) {
         val scheme = uri.scheme?.lowercase()
         if (scheme == "http" || scheme == "https") return readUrl(ctx, uri.toString())
+        val cr = ctx.contentResolver
+        val name = displayName(ctx, uri)
+        if (cr.getType(uri)?.contains("pdf") == true || name.lowercase().endsWith(".pdf")) return readPdf(ctx, uri, name)
         load("Opening file…") {
-            val cr = ctx.contentResolver
-            val name = uri.lastPathSegment ?: "File"
-            val isPdf = cr.getType(uri)?.contains("pdf") == true || name.lowercase().endsWith(".pdf")
-            val body = cr.openInputStream(uri)?.use { input ->
-                if (isPdf) {
-                    com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(ctx.applicationContext)
-                    com.tom_roush.pdfbox.pdmodel.PDDocument.load(input).use { doc ->
-                        com.tom_roush.pdfbox.text.PDFTextStripper().getText(doc)
-                    }
-                } else input.reader().readText()
-            } ?: throw IllegalStateException("Cannot open file")
-            if (!isPdf && body.trimStart().startsWith("<")) ArticleLoader.extract(body)
-            else ArticleLoader.Article(name.substringAfterLast('/'), body)
+            val body = cr.openInputStream(uri)?.use { it.reader().readText() } ?: throw IllegalStateException("Cannot open file")
+            if (body.trimStart().startsWith("<")) ArticleLoader.extract(body) else ArticleLoader.Article(name, body)
         }
     }
 
-    private fun load(msg: String, block: suspend () -> ArticleLoader.Article) {
+    private fun displayName(ctx: Context, uri: Uri): String = try {
+        ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    } catch (e: Exception) { null } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "File"
+
+    private fun readPdf(ctx: Context, uri: Uri, name: String) {
+        resetSource()
+        state = State.LOADING
+        title = name.removeSuffix(".pdf").removeSuffix(".PDF")
+        setStatus("Opening PDF…")
+        val appCtx = ctx.applicationContext
+        pdfJob = scope.launch {
+            try {
+                val pdf = withContext(Dispatchers.IO) { PdfText(appCtx, uri) }
+                try {
+                    pageCount = pdf.pageCount
+                    morePages = true
+                    notifyChanged()
+                    for (i in 0 until pdf.pageCount) {
+                        if (pdf.needsOcr(i) && (state == State.LOADING || waitingForPage))
+                            setStatus("Recognising text on page ${i + 1} of ${pdf.pageCount}…")
+                        val pageText = withContext(Dispatchers.IO) { pdf.page(i) }
+                        addPage(i + 1, pageText)
+                    }
+                } finally {
+                    pdf.close() // quick; must also run when a new file cancels this one
+                }
+                pagesDone()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                morePages = false
+                if (chunks.isEmpty()) state = State.IDLE
+                setStatus("Couldn't read the PDF: ${e.message ?: e.javaClass.simpleName}")
+                toast("Couldn't read the PDF: ${e.message}")
+            }
+        }
+    }
+
+    private fun addPage(page: Int, pageText: String) {
+        pagesLoaded = page
+        val added = ArticleLoader.chunkPage(pageText, page)
+        if (added.isNotEmpty()) {
+            chunks = chunks + added
+            when {
+                pendingPage in 1..page -> { val p = pendingPage; pendingPage = 0; goToPage(p); return }
+                state == State.LOADING -> {
+                    state = State.SPEAKING
+                    ReaderService.ensureRunning(app)
+                    if (ready) speakCurrent()
+                }
+                waitingForPage && state == State.SPEAKING -> { waitingForPage = false; speakCurrent() }
+            }
+        }
+        notifyChanged()
+    }
+
+    private fun pagesDone() {
+        morePages = false
+        if (chunks.isEmpty()) {
+            state = State.IDLE
+            setStatus("No readable text found in this PDF")
+            toast("No readable text found in this PDF")
+        } else if (waitingForPage) {
+            waitingForPage = false
+            finish()
+        } else notifyChanged()
+    }
+
+    /** Jump to a PDF page (1-based). Returns a message for the user, or null when it jumped. */
+    fun goToPage(p: Int): String? {
+        if (pageCount == 0) return "Page numbers are only available for PDFs"
+        if (p !in 1..pageCount) return "Choose a page from 1 to $pageCount"
+        val i = chunks.indexOfFirst { it.page >= p }
+        return when {
+            i >= 0 && pagesLoaded >= p -> { seekTo(i); null }
+            morePages -> {
+                pendingPage = p
+                setStatus("Page $p is still being prepared. Reading will jump there when it's ready.")
+                "Page $p is still being prepared. Reading will jump there when it's ready."
+            }
+            else -> "No readable text on page $p or after it"
+        }
+    }
+
+    /** Forget the previous text/PDF before loading a new one. */
+    private fun resetSource() {
         stopSpeech()
+        pdfJob?.cancel()
+        pdfJob = null
+        pageCount = 0
+        pagesLoaded = 0
+        morePages = false
+        waitingForPage = false
+        pendingPage = 0
+        chunks = emptyList()
+        index = 0
+        sourceId++
+    }
+
+    private fun load(msg: String, block: suspend () -> ArticleLoader.Article) {
+        resetSource()
         state = State.LOADING
         setStatus(msg)
         scope.launch {
@@ -234,7 +339,7 @@ object Reader {
     // ---------- Playback ----------
 
     fun speak(content: String, label: String) {
-        stopSpeech()
+        resetSource()
         text = ArticleLoader.tidyForSpeech(content)
         title = label
         chunks = ArticleLoader.chunk(text)
@@ -248,17 +353,26 @@ object Reader {
 
     private fun speakCurrent() {
         val t = tts ?: return
-        if (index >= chunks.size) return finish()
+        if (index >= chunks.size) {
+            if (morePages) { waitingForPage = true; setStatus("Preparing page ${pagesLoaded + 1} of $pageCount…") }
+            else finish()
+            return
+        }
+        waitingForPage = false
         val id = "chunk_$index"
         useLanguage(chunks[index].lang)
         t.speak(chunks[index].text, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
-        setStatus("Reading ${index + 1}/${chunks.size}: $title")
+        setStatus(if (pageCount > 0) "Reading page ${chunks[index].page} of $pageCount: $title" else "Reading: $title")
     }
 
     private fun onChunkDone(id: String?) {
         if (state != State.SPEAKING || id != "chunk_$index") return
         index++
-        if (index < chunks.size) speakCurrent() else finish()
+        when {
+            index < chunks.size -> speakCurrent()
+            morePages -> { waitingForPage = true; setStatus("Preparing page ${pagesLoaded + 1} of $pageCount…") }
+            else -> finish()
+        }
     }
 
     private fun finish() {
@@ -271,7 +385,7 @@ object Reader {
         if (state != State.SPEAKING) return
         state = State.PAUSED
         tts?.stop()
-        setStatus("Paused at ${index + 1}/${chunks.size}")
+        setStatus(if (pageCount > 0) "Paused on page $currentPage" else "Paused")
     }
 
     fun resume() {
@@ -309,6 +423,7 @@ object Reader {
     }
 
     private fun stopSpeech() {
+        waitingForPage = false
         val wasSpeaking = state == State.SPEAKING
         state = State.IDLE // set first so onDone from tts.stop() doesn't advance
         if (wasSpeaking) tts?.stop()

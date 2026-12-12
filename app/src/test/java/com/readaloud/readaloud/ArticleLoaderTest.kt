@@ -86,4 +86,32 @@ class ArticleLoaderTest {
         assertEquals("আজ আবহাওয়া খুব মনোরম। আমরা বাইরে যাব।", chunks[1].text)
         assertEquals(listOf(true, false, false, false, true), chunks.map { it.paraStart })
     }
+
+    @Test fun readableTextPassesAndPdfGarbageFails() {
+        assertTrue(ArticleLoader.isReadable("আজ আবহাওয়া খুব মনোরম। আমরা বাইরে যাব।"))
+        assertTrue(ArticleLoader.isReadable(para))
+        assertFalse(ArticleLoader.isReadable("   \n  12  \n")) // scanned page
+        assertFalse(ArticleLoader.isReadable("\uE001\uE002\uE003 \uE004\uE005 ".repeat(10))) // private-use glyphs
+        // Bijoy/SutonnyMJ-encoded Bengali comes out as Latin letters and symbols
+        assertFalse(ArticleLoader.isReadable("Avgvi †mvbvi evsjv, Avwg †Zvgvq fvjevwm| wPiw`b †Zvgvi AvKvk"))
+    }
+
+    @Test fun repairsVisualOrderIndicText() {
+        // PDF text in drawing order puts the vowel sign before its consonant
+        assertEquals("কি", ArticleLoader.fixIndicOrder("িক"))
+        assertEquals("আমি", ArticleLoader.fixIndicOrder("আিম"))
+        assertEquals("কো", ArticleLoader.fixIndicOrder("েকা"))
+        assertEquals("স্কি", ArticleLoader.fixIndicOrder("িস্ক"))
+        assertEquals("हिन्दी", ArticleLoader.fixIndicOrder("िहन्दी"))
+        // Correct text is left alone
+        assertEquals("আমি বাংলায় গান গাই", ArticleLoader.fixIndicOrder("আমি বাংলায় গান গাই"))
+        assertEquals("हिन्दी किताब", ArticleLoader.fixIndicOrder("हिन्दी किताब"))
+    }
+
+    @Test fun pageChunksCarryPageNumbers() {
+        val chunks = ArticleLoader.chunkPage("First sentence here. Second one.", 7)
+        assertTrue(chunks.isNotEmpty())
+        assertTrue(chunks.all { it.page == 7 })
+        assertTrue(chunks.first().paraStart)
+    }
 }

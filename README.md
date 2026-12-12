@@ -17,7 +17,10 @@ Reads aloud content from web pages, PDFs, or text shared to the app.
   language in Settings; Google's "natural, online" voices sound the most human.
 - **In-app input**: Paste a link or any text into the box, use **Paste & read**, or **Open PDF**.
 - **Reading view**: The sentence being read is highlighted; tap any sentence to jump there.
-- **PDFs**: Extracts text using pdfbox-android
+- **PDFs**: Reads page by page with **Go to page** navigation. Embedded text comes from pdfbox-android
+  (Bengali/Hindi letter order repaired). Scanned pages, and Bengali PDFs whose fonts hide the real text
+  (including Bijoy/SutonnyMJ), are read with Tesseract OCR (Bengali, Hindi, English). Reading starts
+  after the first page; later pages are prepared in the background.
 - **Background playback**: Notification with Pause/Resume/Stop keeps reading when the app is minimised
 
 ## Project Structure
@@ -92,6 +95,7 @@ For the most natural Indian voice: install/update *Speech Services by Google*, t
 
 ## Dependencies
 - `com.tom-roush:pdfbox-android:2.0.27.0` - PDF text extraction
+- `Tesseract4Android 4.8.0` (JitPack) + `tessdata_fast` ben/hin/eng models in `assets/tessdata` - OCR
 - `org.jsoup:jsoup:1.17.2` - HTML parsing/cleaning
 - `kotlinx-coroutines-android:1.7.3` - Background work
 

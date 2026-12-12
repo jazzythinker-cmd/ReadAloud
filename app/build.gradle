@@ -11,9 +11,11 @@ android {
         applicationId "com.readaloud.readaloud"
         minSdk 26
         targetSdk 34
-        versionCode 3
-        versionName "2.1"
+        versionCode 4
+        versionName "2.2"
         multiDexEnabled true
+        // Phones only: keeps the OCR engine's native code from bloating the APK
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
     }
 
     compileOptions {
@@ -57,6 +59,9 @@ dependencies {
 
     // PDF text extraction (Android port; desktop PDFBox needs java.awt which Android lacks)
     implementation 'com.tom-roush:pdfbox-android:2.0.27.0'
+
+    // OCR for scanned PDFs and Bengali PDFs whose fonts hide the real text (language data in assets/tessdata)
+    implementation 'com.github.adaptech-cz.Tesseract4Android:tesseract4android:4.8.0'
 
     // Web content extraction
     implementation 'org.jsoup:jsoup:1.17.2'
