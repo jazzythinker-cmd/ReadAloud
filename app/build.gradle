@@ -11,8 +11,8 @@ android {
         applicationId "com.readaloud.readaloud"
         minSdk 26
         targetSdk 34
-        versionCode 6
-        versionName "2.4"
+        versionCode 7
+        versionName "2.5"
         multiDexEnabled true
         // Phones only: keeps the OCR engine's native code from bloating the APK
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }

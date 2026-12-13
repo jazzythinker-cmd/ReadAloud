@@ -32,7 +32,8 @@ class PdfText(private val ctx: Context, private val file: File) : PagedText {
     private val ocr = Ocr(ctx)
 
     init {
-        embedded = try {
+        val forceOcr = ctx.getSharedPreferences("readaloud", Context.MODE_PRIVATE).getBoolean("pdf_force_ocr", false)
+        embedded = if (forceOcr) emptyList() else try {
             com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(ctx.applicationContext)
             com.tom_roush.pdfbox.pdmodel.PDDocument.load(file).use { doc ->
                 val stripper = com.tom_roush.pdfbox.text.PDFTextStripper()
@@ -67,8 +68,9 @@ class PdfText(private val ctx: Context, private val file: File) : PagedText {
     private fun ocrPage(i: Int): String {
         val r = openRenderer()
         val bitmap = r.openPage(i).use { page ->
-            // ~200 dpi, capped so big pages don't run out of memory
-            val scale = minOf(200f / 72f, 2200f / page.width)
+            // 300 dpi (what Tesseract is trained for; Bengali vowel signs get lost at lower sizes),
+            // capped so big pages don't run out of memory
+            val scale = minOf(300f / 72f, 3000f / page.width)
             val bmp = Bitmap.createBitmap((page.width * scale).toInt(), (page.height * scale).toInt(), Bitmap.Config.ARGB_8888)
             bmp.eraseColor(Color.WHITE)
             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)

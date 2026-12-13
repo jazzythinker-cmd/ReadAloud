@@ -16,20 +16,25 @@ class Ocr(private val ctx: Context) : AutoCloseable {
     private var initLangs = "" // languages the engine is loaded with
 
     fun read(bitmap: Bitmap): String {
-        val api = engine(langs.ifEmpty { ALL })
-        api.setImage(bitmap)
-        val text = api.getUTF8Text().orEmpty()
-        api.clear()
-        // After the first page, narrow to the script actually found: much faster.
-        if (langs == ALL && ArticleLoader.isReadable(text)) {
-            langs = when (ArticleLoader.detectLang(text)) { "bn" -> "ben+eng"; "hi" -> "hin+eng"; else -> "eng" }
+        val text = recognise(bitmap, langs.ifEmpty { ALL })
+        // First image: once the script is known, read it again without the other scripts. Bengali and
+        // Hindi letters look alike, and mixing both models swaps or drops letters. Later pages are faster too.
+        if (langs == ALL && text.isNotBlank()) {
+            return recognise(bitmap, when (ArticleLoader.detectLang(text)) { "bn" -> "ben+eng"; "hi" -> "hin+eng"; else -> "eng" })
         }
         return text
     }
 
+    private fun recognise(bitmap: Bitmap, want: String): String {
+        val api = engine(want)
+        api.setImage(bitmap)
+        return api.getUTF8Text().orEmpty().also { api.clear() }
+    }
+
     private fun engine(want: String): TessBaseAPI {
         tess?.let { if (initLangs == want) return it; it.recycle() }
-        val dir = File(ctx.filesDir, "ocr")
+        File(ctx.filesDir, "ocr").deleteRecursively() // v2.4 and older: fast Bengali model
+        val dir = File(ctx.filesDir, "ocr2")
         val tessdata = File(dir, "tessdata").apply { mkdirs() }
         for (l in listOf("ben", "hin", "eng")) {
             val f = File(tessdata, "$l.traineddata")

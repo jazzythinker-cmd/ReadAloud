@@ -372,6 +372,12 @@ class MainActivity : AppCompatActivity() {
 
         bindStudioVoices(view)
 
+        val prefs = getSharedPreferences("readaloud", MODE_PRIVATE)
+        view.findViewById<MaterialSwitch>(R.id.switchForceOcr).apply {
+            isChecked = prefs.getBoolean("pdf_force_ocr", false)
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("pdf_force_ocr", on).apply() }
+        }
+
         view.findViewById<MaterialSwitch>(R.id.switchBubble).apply {
             isChecked = ReaderService.bubbleShown
             setOnCheckedChangeListener { _, on -> if (on) enableBubble() else ReaderService.send(context, ReaderService.ACTION_HIDE_BUBBLE) }

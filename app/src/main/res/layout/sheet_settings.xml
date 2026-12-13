@@ -177,6 +177,26 @@
             android:layout_marginVertical="16dp" />
 
         <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchForceOcr"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="Read PDFs from the page image"
+            android:textAppearance="?attr/textAppearanceTitleSmall" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Turn on if a PDF is read with missing or wrong letters. Text is recognised from each page’s picture instead of the PDF’s hidden text: slower (a few seconds a page), but fixes PDFs whose fonts store Bengali or Hindi badly. Reopen the PDF after changing this."
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?attr/colorOnSurfaceVariant" />
+
+        <com.google.android.material.divider.MaterialDivider
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginVertical="16dp" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/switchBubble"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

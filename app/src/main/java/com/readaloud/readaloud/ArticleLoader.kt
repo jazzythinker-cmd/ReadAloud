@@ -173,8 +173,23 @@ object ArticleLoader {
             }
         }
         val looksBijoy = indic == 0 && bijoy >= 3 && bijoy >= nonSpace * 0.01
-        return nonSpace >= 20 && letters >= nonSpace * 0.6 && junk <= nonSpace * 0.02 && !looksBijoy
+        return nonSpace >= 20 && letters >= nonSpace * 0.6 && junk <= nonSpace * 0.02 && !looksBijoy &&
+            (indic == 0 || brokenIndic(t) * 200 <= indic) // more than 0.5% impossible letter sequences: garbled
     }
+
+    // Vowel signs and the hasanta (virama) must follow a consonant. When a PDF's font maps glyphs badly,
+    // letters drop out and these marks end up after spaces, vowels or each other: that can't be spoken right.
+    private const val BN_CONS = "\\u0995-\\u09B9\\u09CE\\u09DC-\\u09DF\\u09BC"
+    private const val HI_CONS = "\\u0915-\\u0939\\u0958-\\u095F\\u093C"
+    private val BAD_INDIC = Regex(
+        "(?<![$BN_CONS\\u200D])[\\u09BE-\\u09CC\\u09D7]" +                  // Bengali vowel sign without a consonant
+            "|(?<![$BN_CONS\\u200D\\u0985\\u098F])\\u09CD" +                 // hasanta without one (অ্যা, এ্যা are fine)
+            "|\\u09CD(?![$BN_CONS\\u200C\\u200D])" +               // hasanta not joining a consonant
+            "|(?<![$HI_CONS])[\\u093E-\\u094D]"                      // Hindi sign without a consonant
+    )
+
+    /** Number of impossible Bengali/Hindi letter sequences in [t]. */
+    fun brokenIndic(t: String): Int = BAD_INDIC.findAll(t).count()
 
     // Symbols that Bijoy/SutonnyMJ-encoded Bengali is full of, but normal English text almost never uses.
     private const val BIJOY_MARKS = "\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\u00A8\u00A9\u00AA\u00AB\u00AF\u00B0\u00B1\u00B2\u00B3\u00B4\u00B5\u00B6\u00B8\u00B9\u00BA\u00BB\u00BC\u00BD\u00BE\u00BF\u00D6\u00D7\u00D8\u00DA\u00DB\u00DC\u00DD\u00DE"

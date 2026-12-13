@@ -114,4 +114,14 @@ class ArticleLoaderTest {
         assertTrue(chunks.all { it.page == 7 })
         assertTrue(chunks.first().paraStart)
     }
+
+    @Test fun garbledIndicTextIsNotReadable() {
+        // Correct Bengali, including অ্যা and র্য, passes
+        assertTrue(ArticleLoader.isReadable("খাওয়ার পরে আমরা সবাই মিলে পুরনো ছবির অ্যালবাম দেখলাম। কার্যালয়ে বিজ্ঞান ও স্বাস্থ্য নিয়ে আলোচনা হল।"))
+        assertEquals(0, ArticleLoader.brokenIndic("हिन्दी भारत की राजभाषा है। क्षत्रिय, ज्ञान, श्री, कृष्ण, प्रधानमंत्री।"))
+        // Letters dropped by a bad PDF font leave vowel signs and hasantas with nothing to attach to
+        val broken = "আমােদর গ্রােমর পাশ িদেয় একিট েছাট নদী ্ বেয় েগেছ া"
+        assertTrue(ArticleLoader.brokenIndic(broken) >= 5)
+        assertFalse(ArticleLoader.isReadable(broken))
+    }
 }
